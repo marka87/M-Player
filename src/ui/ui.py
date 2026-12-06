@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import functools
-import os
 import random
-import shutil
 import threading
 from pathlib import Path
 
@@ -25,10 +23,9 @@ import sys
 import urllib.parse
 
 from src.database.database import MusicDatabase
-from src.services.downloader import DownloadCancelled, MusicDownloader, get_stream_url
-from src.services.metadata import TrackMetadata, safe_name, read_audio_tags, clean_artist_title, clean_track_id3
+from src.services.downloader import DownloadCancelled, MusicDownloader
+from src.services.metadata import SINGLES_FOLDERS, TrackMetadata, safe_name, read_audio_tags, clean_track_id3
 from src.ui.mini_player import MiniPlayerWindow
-from src.services.recommendations import fetch_recommendations
 from src.translations.i18n import LANGUAGES, set_language, get_language, tr
 
 
@@ -204,7 +201,7 @@ def get_cover_pixmap(cover_source: str, size: int = 48) -> QPixmap:
                         except Exception:
                             pass
                         # 2. Folder cover.jpg fallback (for complete albums)
-                        if pix.isNull() and (p.parent / "cover.jpg").is_file():
+                        if pix.isNull() and p.parent.name not in SINGLES_FOLDERS and (p.parent / "cover.jpg").is_file():
                             pix.load(str(p.parent / "cover.jpg"))
                     else:
                         pix.load(str(p))
@@ -1196,6 +1193,8 @@ class MusicWindow(QMainWindow):
         self.music_root = Path(music_root)
         self.pool = QThreadPool()
         self.pool.setMaxThreadCount(3)
+        # Downloads get their own pool so search, preview and sync never wait behind them.
+        self.dl_pool = QThreadPool()
         self.cancelled = threading.Event()
         self.resumed = threading.Event()
         self.resumed.set()
@@ -1207,6 +1206,7 @@ class MusicWindow(QMainWindow):
         self.settings["theme"] = "dark.qss"
         self.db.set_setting("theme", "dark.qss")
         self.music_root = Path(self.settings.get("music_folder", str(music_root)))
+        self.dl_pool.setMaxThreadCount(int(self.settings.get("parallel", "3") or 3))
         self.is_shuffle = (self.settings.get("shuffle", "0") == "1")
         self.is_repeat = (self.settings.get("repeat", "0") == "1")
         saved_vol = float(self.settings.get("volume", "75")) / 100.0
@@ -1273,7 +1273,7 @@ class MusicWindow(QMainWindow):
                 task.signals.done.connect(_cleanup)
             if hasattr(task.signals, "error"):
                 task.signals.error.connect(_cleanup)
-        self.pool.start(task)
+        (self.dl_pool if isinstance(task, DownloadTask) else self.pool).start(task)
 
     def _on_player_error(self, error, error_string=""):
         try:
@@ -3091,16 +3091,11 @@ class MusicWindow(QMainWindow):
         return page
 
     def update_queue_stats(self):
-        db_stats = self.db.queue_stats()
-        in_mem_aktiv = sum(1 for item in getattr(self, "queue_model", None).items if "Lädt" in item.get("status", "")) if hasattr(self, "queue_model") else 0
-        in_mem_wartend = sum(1 for item in getattr(self, "queue_model", None).items if item.get("status") in ("In Warteschlange", "Bereit")) if hasattr(self, "queue_model") else 0
-        in_mem_fertig = sum(1 for item in getattr(self, "queue_model", None).items if item.get("status") == "Fertig") if hasattr(self, "queue_model") else 0
-        in_mem_failed = sum(1 for item in getattr(self, "queue_model", None).items if "Fehler" in item.get("status", "") or "Abgebrochen" in item.get("status", "")) if hasattr(self, "queue_model") else 0
-
-        total_aktiv = max(db_stats.get("aktiv", 0), in_mem_aktiv)
-        total_wartend = max(db_stats.get("wartend", 0), in_mem_wartend)
-        total_fertig = db_stats.get("fertig", 0) + in_mem_fertig
-        total_failed = db_stats.get("fehlgeschlagen", 0) + in_mem_failed
+        items = self.queue_model.items if hasattr(self, "queue_model") else []
+        total_aktiv = sum(1 for item in items if "Lädt" in item.get("status", ""))
+        total_wartend = sum(1 for item in items if item.get("status") in ("In Warteschlange", "Bereit"))
+        total_fertig = sum(1 for item in items if item.get("status") == "Fertig")
+        total_failed = sum(1 for item in items if "Fehler" in item.get("status", "") or "Abgebrochen" in item.get("status", ""))
 
         if hasattr(self, "stat_active_val"):
             self.stat_active_val.setText(str(total_aktiv))
@@ -3564,7 +3559,7 @@ class MusicWindow(QMainWindow):
         if hasattr(self, "_switch_downloads_tab"):
             self._switch_downloads_tab(2)
 
-        for step, (row_idx, track) in enumerate(items, 1):
+        for row_idx, track in items:
             q_idx = self.queue_model.add_task(
                 track.title,
                 track.artist,
@@ -3572,7 +3567,7 @@ class MusicWindow(QMainWindow):
                 track_obj=track
             )
             task = DownloadTask(
-                track, row_idx, q_idx, step, len(items),
+                track, row_idx, q_idx, 1, 1,
                 self.music_root, self.db, self.cancelled, self.resumed
             )
             task.signals.progress.connect(self._on_download_progress)
@@ -3619,8 +3614,8 @@ class MusicWindow(QMainWindow):
             self.queue_summary.setText("Downloads werden fortgesetzt.")
 
     def cancel_download(self):
+        # Queued tasks still start, see the flag and end as "Abgebrochen" right away.
         self.cancelled.set()
-        self.pool.clear()
         self.queue_summary.setText("Abbruch angefordert.")
 
     def retry_failed_downloads(self):
@@ -3836,12 +3831,19 @@ class MusicWindow(QMainWindow):
         if not hasattr(self, "selected_playlist_name") or not self.selected_playlist_name:
             return
         name = self.selected_playlist_name
-        added, removed = self.db.sync_library(self.music_root)
-        self.refresh_library()
-        self.refresh_playlists()
-        self._open_playlist_detail(name)
-        QMessageBox.information(self, "Playlist synchronisiert",
-                                f"Playlist '{name}' abgeglichen:\n+ {added} neu importiert\n- {removed} bereinigt.")
+        task = SyncLibraryTask(self.db, self.music_root)
+
+        def on_done(res):
+            added, removed = res
+            self.refresh_library()
+            self.refresh_playlists()
+            self._open_playlist_detail(name)
+            QMessageBox.information(self, "Playlist synchronisiert",
+                                    f"Playlist '{name}' abgeglichen:\n+ {added} neu importiert\n- {removed} bereinigt.")
+
+        task.signals.done.connect(on_done)
+        task.signals.error.connect(lambda e: QMessageBox.critical(self, "Fehler", e))
+        self.start_task(task)
 
     def new_playlist(self):
         name, ok = QInputDialog.getText(self, "Neue Playlist", "Playlist-Name:")
@@ -4102,7 +4104,7 @@ class MusicWindow(QMainWindow):
         dialog = TagEditorDialog(track, self)
         if dialog.exec():
             vals = dialog.values()
-            self.db.update_track_tags(
+            ok = self.db.update_track_tags(
                 track["id"],
                 vals["title"],
                 vals["artist"],
@@ -4111,6 +4113,10 @@ class MusicWindow(QMainWindow):
                 vals["genre"]
             )
             self.refresh_library()
+            if not ok:
+                QMessageBox.warning(self, "Tags nicht gespeichert",
+                                    "Die Datei konnte nicht beschrieben werden (gesperrt oder schreibgeschützt?).\n"
+                                    "Die Änderung ist nur in der Bibliothek gespeichert.")
 
     def _re_download(self, track):
         if track["source_url"]:
@@ -4240,6 +4246,6 @@ class MusicWindow(QMainWindow):
         }
         self.settings.update(new_settings)
         self.db.save_settings_dict(new_settings)
-        self.pool.setMaxThreadCount(int(self.parallel.currentText()))
+        self.dl_pool.setMaxThreadCount(int(self.parallel.currentText()))
         self.refresh_dashboard()
         QMessageBox.information(self, tr("settings_saved_title"), tr("settings_saved_msg"))

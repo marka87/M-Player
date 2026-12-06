@@ -11,6 +11,10 @@ from mutagen.mp3 import MP3
 from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TALB, TCON, TIT2, TPE1, TPE2, TRCK, TDRC
 
 
+# Folders holding unrelated singles: a folder-wide cover.jpg never applies to them.
+SINGLES_FOLDERS = ("Einzeltitel", "Single")
+
+
 @dataclass
 class TrackMetadata:
     title: str
@@ -272,11 +276,21 @@ def clean_track_id3(file_path: Path, db=None) -> tuple[str, str]:
     return clean_title, clean_artist
 
 
-import functools
+_album_cache: dict[tuple[str, str], tuple[str, str | None]] = {}
 
 
-@functools.lru_cache(maxsize=512)
 def resolve_album_online(artist: str, title: str, timeout: float = 3.5) -> tuple[str | None, str | None]:
+    """Cached wrapper: only hits are remembered, so a short network outage is retried next time."""
+    key = (artist, title)
+    if key not in _album_cache:
+        result = _lookup_album_online(artist, title, timeout)
+        if not result[0]:
+            return result
+        _album_cache[key] = result
+    return _album_cache[key]
+
+
+def _lookup_album_online(artist: str, title: str, timeout: float) -> tuple[str | None, str | None]:
     """
     Attempts to identify the album and release year for a song using:
     1. iTunes Search API (fast, clean collectionName)

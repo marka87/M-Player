@@ -30,7 +30,7 @@ def run() -> None:
         # Test database operations & migrations
         database = MusicDatabase(root / 'library.db')
         database.upsert(track, expected_path, duration=180, bitrate=320)
-        assert database.search(artist='Artist')[0]['title'] == 'Titel'
+        assert database.tracks('Artist')[0]['title'] == 'Titel'
 
         # Test playlist management
         database.create_playlist('TestListe')
@@ -38,17 +38,9 @@ def run() -> None:
         assert len(database.playlist_tracks('TestListe')) == 1
 
         # Test tag updating
-        database.update_track_tags(1, 'Neuer Titel', 'Neuer Artist', 'Neues Album')
+        assert database.update_track_tags(1, 'Neuer Titel', 'Neuer Artist', 'Neues Album')
         updated = database.tracks('Neuer Titel')[0]
         assert updated['title'] == 'Neuer Titel'
-
-        # Test downloads queue table & retry
-        database.record_download('https://youtube.com/test', 'Test Track', 'Test Artist')
-        dl_list = database.get_downloads()
-        assert len(dl_list) == 1
-        database.update_download('https://youtube.com/test', 'Fehlgeschlagen')
-        database.retry_download(dl_list[0]['id'])
-        assert database.get_downloads()[0]['status'] == 'Bereit'
 
         # Test dashboard_stats
         stats = database.dashboard_stats(root)

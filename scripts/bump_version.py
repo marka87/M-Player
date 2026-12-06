@@ -13,7 +13,6 @@ import re
 import sys
 from datetime import date
 from pathlib import Path
-import subprocess
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 INIT_PY = ROOT_DIR / "src" / "__init__.py"

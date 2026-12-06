@@ -222,7 +222,7 @@ def test_full_ui():
         assert win.settings.get("theme") == "dark.qss"
 
         # 1. Test Auto Tag-Cleaner logic
-        from src.services.metadata import clean_artist_title, clean_track_id3
+        from src.services.metadata import clean_artist_title
         c_title, c_artist = clean_artist_title("Faithless - God Is a DJ (Official Video)")
         assert c_title == "God Is a DJ"
         assert c_artist == "Faithless"

@@ -11,13 +11,11 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Callable
 import urllib.parse
 import urllib.request
 
-from src.services.metadata import safe_name
+from src.services.metadata import SINGLES_FOLDERS, safe_name
 
-import mutagen
 from mutagen.id3 import ID3, APIC, ID3NoHeaderError
 
 logger = logging.getLogger("CoverEnricher")
@@ -291,7 +289,7 @@ class CoverEnricher:
             return True
 
         # 2. Check local cover.jpg if not force
-        if file_path.parent and not force:
+        if file_path.parent and file_path.parent.name not in SINGLES_FOLDERS and not force:
             local_cover = file_path.parent / "cover.jpg"
             if local_cover.is_file() and local_cover.stat().st_size > 1024:
                 return self.embed_cover(file_path, local_cover.read_bytes())
@@ -320,41 +318,6 @@ class CoverEnricher:
 
         return success
 
-    def enrich_directory(
-        self,
-        directory: Path,
-        force: bool = False,
-        recursive: bool = True,
-        callback: Callable[[int, int, str], None] | None = None
-    ) -> dict[str, int]:
-        """
-        Processes an entire directory of MP3 files.
-        Returns:
-            Dictionary with counts: total, enriched, skipped, failed.
-        """
-        directory = Path(directory)
-        pattern = "**/*.mp3" if recursive else "*.mp3"
-        mp3_files = list(directory.glob(pattern))
-
-        stats = {"total": len(mp3_files), "enriched": 0, "skipped": 0, "failed": 0}
-
-        for i, file_path in enumerate(mp3_files, 1):
-            if callback:
-                callback(i, len(mp3_files), file_path.name)
-
-            artist, album, has_cover = self.read_tags(file_path)
-            if has_cover and not force:
-                stats["skipped"] += 1
-                continue
-
-            ok = self.enrich_file(file_path, force=force)
-            if ok:
-                stats["enriched"] += 1
-            else:
-                stats["failed"] += 1
-
-        return stats
-
 
 def get_thumbnail_cache_dir(size: int = 64) -> Path:
     """Return cache directory path for given thumbnail size."""
@@ -381,7 +344,7 @@ def extract_raw_cover(file_path: Path | str) -> bytes | None:
             except Exception:
                 pass
             parent_cov = p.parent / "cover.jpg"
-            if parent_cov.is_file():
+            if p.parent.name not in SINGLES_FOLDERS and parent_cov.is_file():
                 try:
                     return parent_cov.read_bytes()
                 except OSError:
