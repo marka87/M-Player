@@ -1,30 +1,20 @@
-"""Generate modern M-Player SVG logo and multi-resolution Windows ICO."""
+"""Generate the M-Player SVG logo and multi-resolution Windows ICO from the default theme."""
 
+import sys
 from pathlib import Path
 import struct
 from PySide6.QtCore import QByteArray, QBuffer
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QGuiApplication, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
-SVG_CONTENT = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <defs>
-    <linearGradient id="brandGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#1ED760" />
-      <stop offset="100%" stop-color="#1DB954" />
-    </linearGradient>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#171C22" />
-      <stop offset="100%" stop-color="#0F1215" />
-    </linearGradient>
-  </defs>
-  <!-- Squircle tile background with subtle border -->
-  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bgGrad)" stroke="#262D37" stroke-width="2"/>
-  <!-- 4 Audio Equalizer / Soundwave bars forming letter 'M' -->
-  <rect x="25" y="28" width="12" height="72" rx="6" fill="url(#brandGrad)"/>
-  <rect x="47" y="46" width="12" height="40" rx="6" fill="url(#brandGrad)"/>
-  <rect x="69" y="46" width="12" height="40" rx="6" fill="url(#brandGrad)"/>
-  <rect x="91" y="28" width="12" height="72" rx="6" fill="url(#brandGrad)"/>
-</svg>'''
+BASE = Path(__file__).resolve().parent.parent
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+
+from src.ui.theme import DEFAULT_THEME, THEMES, logo_svg  # noqa: E402
+
+# The exe/desktop icon uses the default theme; the running app switches its window icon with the theme.
+SVG_CONTENT = logo_svg(THEMES[DEFAULT_THEME])
 
 
 def create_multi_ico(images: list[tuple[int, int, bytes]], out_path: Path):
@@ -51,6 +41,7 @@ def create_multi_ico(images: list[tuple[int, int, bytes]], out_path: Path):
 
 
 def main():
+    _app = QGuiApplication.instance() or QGuiApplication([])  # QSvgRenderer needs a GUI app
     base = Path(__file__).resolve().parent.parent
     assets = base / "assets"
     assets.mkdir(parents=True, exist_ok=True)

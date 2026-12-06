@@ -26,6 +26,8 @@ from src.database.database import MusicDatabase
 from src.services.downloader import DownloadCancelled, MusicDownloader
 from src.services.metadata import SINGLES_FOLDERS, TrackMetadata, safe_name, read_audio_tags, clean_track_id3
 from src.ui.mini_player import MiniPlayerWindow
+from src.ui import theme as themes
+from src.ui.retro_widgets import RetroDisplay
 from src.translations.i18n import LANGUAGES, set_language, get_language, tr
 
 
@@ -57,10 +59,10 @@ class GridCardDelegate(QStyledItemDelegate):
         is_selected = bool(option.state & QStyle.State_Selected)
 
         # Modern Dark Card Styling
-        bg_color = QColor("#222832") if is_hover else (QColor("#1A2421") if is_selected else QColor("#161A20"))
-        border_color = QColor("#3DDC63") if (is_hover or is_selected) else QColor("#262E38")
-        title_color = QColor("#FFFFFF")
-        artist_color = QColor("#A7A7A7")
+        bg_color = themes.qcolor("#222832") if is_hover else (themes.qcolor("#1A2421") if is_selected else themes.qcolor("#161A20"))
+        border_color = themes.qcolor("#3DDC63") if (is_hover or is_selected) else themes.qcolor("#262E38")
+        title_color = themes.qcolor("#FFFFFF")
+        artist_color = themes.qcolor("#A7A7A7")
 
         # Draw card background & border
         path = QPainterPath()
@@ -155,7 +157,7 @@ ICON_DIR = _APP_DIR / "assets" / "icons"
 def get_icon(name: str) -> QIcon:
     svg_path = ICON_DIR / f"{name}.svg"
     if svg_path.is_file():
-        return QIcon(str(svg_path))
+        return themes.themed_icon(svg_path)
     return QIcon()
 
 
@@ -212,7 +214,7 @@ def get_cover_pixmap(cover_source: str, size: int = 48) -> QPixmap:
 
     if pix.isNull():
         pix = QPixmap(size, size)
-        pix.fill(QColor("#20262F"))
+        pix.fill(themes.qcolor("#20262F"))
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.Antialiasing)
         ico = get_icon("library").pixmap(int(size * 0.5), int(size * 0.5))
@@ -1203,8 +1205,6 @@ class MusicWindow(QMainWindow):
         # Load persisted settings
         self.settings = self.db.load_all_settings()
         set_language(self.settings.get("language", "de"))
-        self.settings["theme"] = "dark.qss"
-        self.db.set_setting("theme", "dark.qss")
         self.music_root = Path(self.settings.get("music_folder", str(music_root)))
         self.dl_pool.setMaxThreadCount(int(self.settings.get("parallel", "3") or 3))
         self.is_shuffle = (self.settings.get("shuffle", "0") == "1")
@@ -3225,6 +3225,15 @@ class MusicWindow(QMainWindow):
         header_row.addWidget(close_btn_top)
         layout.addLayout(header_row)
 
+        # Aussehen (Theme) – wirkt sofort
+        layout.addWidget(QLabel(tr("settings_theme")))
+        self.theme_combo = QComboBox()
+        for theme_id in themes.THEMES:
+            self.theme_combo.addItem(tr(f"theme_{theme_id}"), theme_id)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(themes.current().id))
+        self.theme_combo.currentIndexChanged.connect(lambda _: self.switch_theme(self.theme_combo.currentData()))
+        layout.addWidget(self.theme_combo)
+
         # Musikordner
         layout.addWidget(QLabel(tr("settings_music_folder")))
         folder_row = QHBoxLayout()
@@ -3451,6 +3460,9 @@ class MusicWindow(QMainWindow):
         
         layout.addWidget(center_widget, 0)
 
+        self.retro_display = RetroDisplay()
+        layout.addWidget(self.retro_display, 0)
+
         # Right Zone: Volume Control
         right_widget = QWidget()
         right_widget.setMinimumWidth(180)
@@ -3485,6 +3497,8 @@ class MusicWindow(QMainWindow):
 
         self.player.positionChanged.connect(self._on_position_changed)
         self.player.durationChanged.connect(self._on_duration_changed)
+        self.player.playbackStateChanged.connect(
+            lambda st: self.retro_display.spectrum.setPlaying(st == QMediaPlayer.PlayingState))
         return bar
 
     def _check_downloader_disclaimer(self):
@@ -4029,6 +4043,8 @@ class MusicWindow(QMainWindow):
     def _on_position_changed(self, pos):
         self.timeline_slider.setValue(pos)
         self.time_cur.setText(time_text(pos / 1000))
+        secs = int(pos / 1000)
+        self.retro_display.clock.setText(f"{min(secs // 60, 99):02d}:{secs % 60:02d}")
         if hasattr(self, "mini_player") and self.mini_player.isVisible():
             self.mini_player.update_position(pos, self.player.duration())
 
@@ -4207,6 +4223,21 @@ class MusicWindow(QMainWindow):
             self.detail_del_btn.setText(tr("details_delete"))
         if hasattr(self, "detail_tab_similar"):
             self.detail_tab_similar.setText(tr("details_similar"))
+
+    def switch_theme(self, theme_id: str):
+        if not theme_id or theme_id == themes.current().id:
+            return
+        active = themes.apply(QApplication.instance(), theme_id)
+        self.settings["theme"] = active.id
+        self.db.set_setting("theme", active.id)
+        get_cover_pixmap.cache_clear()
+        if not self.current_track:
+            self.bar_cover.setPixmap(get_cover_pixmap("", 56))
+        self.setWindowIcon(QApplication.instance().windowIcon())
+        self.tray_icon.setIcon(QApplication.instance().windowIcon())
+        self.retro_display.refresh_theme()
+        for view in self.findChildren(QAbstractItemView):
+            view.viewport().update()
 
     def _rebuild_all_pages(self):
         curr_page = self.pages.currentIndex() if hasattr(self, "pages") else 0

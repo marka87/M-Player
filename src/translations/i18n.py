@@ -433,6 +433,11 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "settings_title": {"de": "Einstellungen", "en": "Settings", "hu": "Beállítások"},
     "settings_language": {"de": "Sprache / Language / Nyelv", "en": "Language / Sprache / Nyelv", "hu": "Nyelv / Language / Sprache"},
     "settings_music_folder": {"de": "Musikordner", "en": "Music Folder", "hu": "Zenei mappa"},
+    "settings_theme": {"de": "Aussehen", "en": "Appearance", "hu": "Megjelenés"},
+    "theme_classic": {"de": "Klassisch dunkel (modern)", "en": "Classic dark (modern)", "hu": "Klasszikus sötét (modern)"},
+    "theme_vfd": {"de": "Retro Hi-Fi (Leuchtanzeige türkis)", "en": "Retro hi-fi (cyan fluorescent display)", "hu": "Retró hi-fi (türkiz fénykijelző)"},
+    "theme_amber": {"de": "Retro Rack (Bernstein-LCD)", "en": "Retro rack (amber LCD)", "hu": "Retró rack (borostyán LCD)"},
+    "theme_pocket": {"de": "Retro Taschengerät (LCD ohne Licht)", "en": "Retro pocket (reflective LCD)", "hu": "Retró zsebkészülék (fényvisszaverő LCD)"},
     "settings_choose_folder": {"de": "Ordner auswählen …", "en": "Select Folder…", "hu": "Mappa kiválasztása…"},
     "settings_quality": {
         "de": "Standard-Audioqualität (kbps)",

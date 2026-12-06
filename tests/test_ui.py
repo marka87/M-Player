@@ -218,8 +218,18 @@ def test_full_ui():
         delegate.paint(painter, opt, win.lib_grid.model().index(0, 0))
         painter.end()
 
-        # Check Single Modern Dark theme
-        assert win.settings.get("theme") == "dark.qss"
+        # Theme switching: every theme applies live, is persisted, and the retro display follows it
+        from src.ui import theme as themes
+        themes.install()
+        start = themes.current().id
+        for theme_id in [t for t in themes.THEMES if t != start] + [start]:
+            win.switch_theme(theme_id)
+            assert themes.current().id == theme_id
+            assert win.db.get_setting("theme") == theme_id
+            assert win.retro_display.isHidden() == (theme_id == "classic")
+            assert not win.play_btn.icon().pixmap(24, 24).isNull()
+        win._on_position_changed(125_000)
+        assert win.retro_display.clock._text == "02:05"
 
         # 1. Test Auto Tag-Cleaner logic
         from src.services.metadata import clean_artist_title
