@@ -163,19 +163,66 @@ def apply(app: QApplication, theme_id: str, qss_template: str | None = None) -> 
     return _current
 
 
-# Small per-theme touches the generic recoloring cannot express (square vs. rounded hardware).
-# Appended after recoloring, so colors here are already final theme colors.
-_FRAME = {"vfd": ("#000000", 6), "amber": ("#3A3632", 3), "pocket": ("#4A4C40", 10)}
+# Hardware materials of the retro front panel (keys, knob, glass frame, LEDs) per theme.
+# Classic gets neutral values so the knob still paints if ever shown.
+_HARDWARE = {
+    "classic": dict(key_top="#2A303A", key_bottom="#1E232B", key_text="#F4F4F4", key_edge="#11151A", key_on="#3DDC63",
+                    main_top="#3DDC63", main_bottom="#1DB954", main_text="#0B1E10", frame="#262D37", radius=8,
+                    led_on="#3DDC63", led_off="#1E2A22"),
+    "vfd": dict(key_top="#F2F3F4", key_bottom="#C4C7CA", key_text="#26292C", key_edge="#7C8085", key_on="#E2481B",
+                main_top="#F2F3F4", main_bottom="#C4C7CA", main_text="#26292C", frame="#000000", radius=4,
+                led_on="#FF5A2A", led_off="#3A1A12"),
+    "amber": dict(key_top="#3B3936", key_bottom="#2B2A28", key_text="#D9D2C8", key_edge="#0D0C0B", key_on="#FF9F1C",
+                  main_top="#FF9F1C", main_bottom="#D9790A", main_text="#1B1006", frame="#3A3632", radius=10,
+                  led_on="#FF2D2D", led_off="#3B0D0D"),
+    "pocket": dict(key_top="#8F8A80", key_bottom="#6F6B62", key_text="#F3EFE6", key_edge="#4A4740", key_on="#FFC2B3",
+                   main_top="#EF5A3F", main_bottom="#C93A22", main_text="#FFFFFF", frame="#4A4C40", radius=18,
+                   led_on="#E8452C", led_off="#6B2A1D"),
+}
+
+
+def hardware(theme: Theme | None = None) -> dict:
+    return _HARDWARE[(theme or _current).id]
 
 
 def _extra_qss(theme: Theme) -> str:
-    if theme.id not in _FRAME:
+    """Retro front-panel styling, appended after recoloring (colors here are final theme colors)."""
+    if theme.id == "classic":
         return ""
-    border, radius = _FRAME[theme.id]
-    # The classic QSS sets the font only on the main window; retro themes want it on every widget.
-    return (f"* {{ font-family: {theme.font}; }}\n"
-            f"QFrame#retroDisplay {{ background-color: {theme.bg}; border: 3px solid {border}; "
-            f"border-radius: {radius}px; }}")
+    hw = hardware(theme)
+    key = (f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {hw['key_top']}, stop:1 {hw['key_bottom']})")
+    main = (f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {hw['main_top']}, stop:1 {hw['main_bottom']})")
+    r = hw["radius"]
+    return f"""
+* {{ font-family: {theme.font}; }}
+QFrame#retroPanel {{ background-color: {theme.bg}; border: 3px solid {hw['frame']}; border-radius: {min(r, 10) + 2}px; }}
+QPushButton#retroKey {{
+    background: {key}; color: {hw['key_text']}; border: 1px solid {hw['key_edge']}; border-bottom: 4px solid {hw['key_edge']};
+    border-radius: {r}px; min-height: 36px; padding: 0 14px; font-size: 12px; font-weight: 700; letter-spacing: 2px;
+}}
+QPushButton#retroKey:hover {{ border-color: {theme.accent}; border-bottom-color: {hw['key_edge']}; }}
+QPushButton#retroKey:pressed {{ border-bottom-width: 1px; margin-top: 3px; }}
+QPushButton#retroKey[on="true"] {{ color: {hw['key_on']}; }}
+QPushButton#retroKey[main="true"] {{ background: {main}; color: {hw['main_text']}; font-size: 16px; }}
+QLineEdit#retroSearch {{
+    background-color: {theme.bg}; color: {theme.text}; border: 3px solid {hw['frame']}; border-radius: {min(r, 10)}px;
+    padding: 6px 12px; font-size: 14px; selection-background-color: {theme.accent}; selection-color: {theme.bg};
+}}
+QLabel#retroCaption {{ color: {theme.dim}; font-size: 9px; letter-spacing: 3px; font-weight: 700; background: transparent; }}
+QLabel#retroModel {{ color: {theme.dim}; font-size: 10px; letter-spacing: 3px; background: transparent; }}
+QLabel#retroLed {{ background-color: {hw['led_on']}; border-radius: 4px; min-width: 8px; max-width: 8px; min-height: 8px; max-height: 8px; }}
+QListWidget#sidebarNav::item {{
+    background: {key}; color: {hw['key_text']}; border: 1px solid {hw['key_edge']}; border-bottom: 3px solid {hw['key_edge']};
+    border-left: 8px solid {hw['led_off']}; border-radius: {min(r, 8)}px; margin: 4px 6px; padding-left: 12px;
+    font-size: 12px; font-weight: 700; letter-spacing: 2px;
+}}
+QListWidget#sidebarNav::item:hover {{ border-color: {theme.accent}; border-left: 8px solid {hw['led_off']}; color: {hw['key_text']}; background: {key}; }}
+QListWidget#sidebarNav::item:selected {{ border-left: 8px solid {hw['led_on']}; color: {hw['key_text']}; background: {key}; }}
+QLabel#sidebarStats {{
+    background-color: {theme.bg}; color: {theme.text}; border: 3px solid {hw['frame']}; border-radius: {min(r, 10)}px;
+    padding: 10px; font-size: 12px;
+}}
+"""
 
 
 # ---------------------------------------------------------------- icons

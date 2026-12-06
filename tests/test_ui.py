@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from src.database.database import MusicDatabase
 from src.services.metadata import TrackMetadata
 from src.ui.ui import MusicWindow
+from src.services.audio_engine import PRESETS
 
 # Mock modal message boxes
 QMessageBox.information = lambda *args, **kwargs: QMessageBox.StandardButton.Ok
@@ -135,12 +136,12 @@ def test_full_ui():
 
         # Check Preview Download button in Player Bar (hidden initially, visible during preview, hidden on playback)
         assert hasattr(win, "bar_dl_btn")
-        assert not win.bar_dl_btn.isVisible()
+        assert not win.bar_dl_btn.isVisible() and win.console.keys["dl"].isHidden()
         win.preview_stream({"title": "Test Stream", "artist": "Tester", "url": "https://youtu.be/12345"})
-        assert win.bar_dl_btn.isVisible()
+        assert not win.bar_dl_btn.isHidden() and not win.console.keys["dl"].isHidden()
         # Normal playback hides it again
         win.play({"id": 1, "title": "Song One", "artist": "Artist A", "file_path": str(f1), "favorite": 0, "collection": ""})
-        assert not win.bar_dl_btn.isVisible()
+        assert win.bar_dl_btn.isHidden() and win.console.keys["dl"].isHidden()
 
         # Check Discover pagination & append_rows
         initial_hits = [{"id": "1", "title": "Song 1", "artist": "Artist 1", "duration": 120, "url": "https://...", "cover_url": "", "is_playlist": False, "type": "🎵 Song"}]
@@ -226,10 +227,24 @@ def test_full_ui():
             win.switch_theme(theme_id)
             assert themes.current().id == theme_id
             assert win.db.get_setting("theme") == theme_id
-            assert win.retro_display.isHidden() == (theme_id == "classic")
+            assert win.console.isHidden() == (theme_id == "classic")
+            assert win.player_bar_frame.isHidden() == (theme_id != "classic")
             assert not win.play_btn.icon().pixmap(24, 24).isNull()
         win._on_position_changed(125_000)
-        assert win.retro_display.clock._text == "02:05"
+        assert win.console.clock._text == "02:05"
+
+        # Equalizer: preset applies live to the engine, closing saves it, levels reach the console
+        win.open_equalizer()
+        dlg = win.eq_dialog
+        dlg.preset.setCurrentIndex(dlg.preset.findData("bass"))
+        assert win.audio.eq.gains == [float(g) for g in PRESETS["bass"]]
+        dlg.sliders[9].setValue(3)
+        assert dlg.preset.currentData() == "custom"
+        dlg.close()
+        app.processEvents()
+        assert win.db.get_setting("eq_gains").endswith(",3")
+        win.console.set_levels([1.0] * 16, [0.5, 0.25])
+        assert win.console.spectrum.targets == [1.0] * 16 and win.console.vu[1].value == 0.25
 
         # 1. Test Auto Tag-Cleaner logic
         from src.services.metadata import clean_artist_title

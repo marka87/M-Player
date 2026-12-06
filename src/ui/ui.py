@@ -27,7 +27,9 @@ from src.services.downloader import DownloadCancelled, MusicDownloader
 from src.services.metadata import SINGLES_FOLDERS, TrackMetadata, safe_name, read_audio_tags, clean_track_id3
 from src.ui.mini_player import MiniPlayerWindow
 from src.ui import theme as themes
-from src.ui.retro_widgets import RetroDisplay
+from src.ui.retro_widgets import RetroConsole
+from src.ui.eq_dialog import EqualizerDialog
+from src.services.audio_engine import AudioEngine, parse_gains
 from src.translations.i18n import LANGUAGES, set_language, get_language, tr
 
 
@@ -1220,9 +1222,11 @@ class MusicWindow(QMainWindow):
 
         # Media Player
         self.player = QMediaPlayer()
-        self.audio = QAudioOutput()
-        self.player.setAudioOutput(self.audio)
+        self.audio = AudioEngine(self.player, self)
         self.audio.setVolume(saved_vol)
+        self.audio.set_gains(parse_gains(self.settings.get("eq_gains", "")))
+        self.audio.set_eq_enabled(self.settings.get("eq_enabled", "0") == "1")
+        self.eq_dialog = None
         self.player.mediaStatusChanged.connect(self._on_media_status)
         self.player.errorOccurred.connect(self._on_player_error)
 
@@ -1506,7 +1510,14 @@ class MusicWindow(QMainWindow):
         title_lbl = QLabel("M-Player")
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #F4F4F4;")
         header.addWidget(title_lbl)
+        # Retro-only header extras (model plate + power LED), toggled in _apply_layout
+        self.header_model = QLabel("DIGITAL AUDIO SYSTEM · MP-1000")
+        self.header_model.setObjectName("retroModel")
+        header.addWidget(self.header_model)
         header.addStretch()
+        self.header_led = QLabel()
+        self.header_led.setObjectName("retroLed")
+        header.addWidget(self.header_led)
 
         self.top_refresh_btn = self._button(tr("refresh_library"), self.run_sync_library, True, icon=get_icon("refresh"), icon_size=QSize(16, 16))
         self.top_refresh_btn.setShortcut("F5")
@@ -1609,7 +1620,7 @@ class MusicWindow(QMainWindow):
 
         # Permanent Library Stats Label
         self.sidebar_stats_lbl = QLabel(tr("loading_library"))
-        self.sidebar_stats_lbl.setObjectName("secondary")
+        self.sidebar_stats_lbl.setObjectName("sidebarStats")
         self.sidebar_stats_lbl.setAlignment(Qt.AlignCenter)
         self.sidebar_stats_lbl.setStyleSheet("font-size: 11px; padding: 6px 8px;")
         self.sidebar_stats_lbl.setWordWrap(True)
@@ -1651,11 +1662,63 @@ class MusicWindow(QMainWindow):
         body.addWidget(self.details_panel)
         self.details_panel.setVisible(False)
 
+        # Retro front panel (display + control strip), shown instead of the bottom bar in retro themes
+        self.console = self._build_console()
+        main_layout.addWidget(self.console)
+
         main_layout.addLayout(body, 1)
 
         # Bottom Mini Player
-        main_layout.addWidget(self._player_bar())
+        self.player_bar_frame = self._player_bar()
+        main_layout.addWidget(self.player_bar_frame)
+        self._apply_layout()
         self.nav.setCurrentRow(0)
+
+    def _build_console(self) -> RetroConsole:
+        c = RetroConsole(tr)
+        c.prevClicked.connect(lambda: self.skip(-1))
+        c.nextClicked.connect(lambda: self.skip(1))
+        c.playClicked.connect(self.toggle_play)
+        c.stopClicked.connect(self._stop_playback)
+        c.shuffleClicked.connect(self.toggle_shuffle)
+        c.repeatClicked.connect(self.toggle_repeat)
+        c.miniClicked.connect(self.toggle_mini_player)
+        c.downloadClicked.connect(self._download_preview_track)
+        c.eqClicked.connect(self.open_equalizer)
+        self.audio.levelsChanged.connect(c.set_levels)
+        c.keys["dl"].setToolTip(tr("btn_add_to_library"))
+        c.seekRequested.connect(lambda frac: self.player.setPosition(int(frac * self.player.duration())))
+        c.searchChanged.connect(self._console_search)
+        c.volumeChanged.connect(lambda v: self.vol_slider.setValue(v))
+        c.set_flags(self.is_shuffle, self.is_repeat)
+        c.set_volume(int(float(self.settings.get("volume", "75"))))
+        self.player.playbackStateChanged.connect(lambda st: c.set_playing(st == QMediaPlayer.PlayingState))
+        return c
+
+    def open_equalizer(self):
+        if self.eq_dialog is None:
+            self.eq_dialog = EqualizerDialog(self.audio, self.db, self)
+            self.eq_dialog.setAttribute(Qt.WA_DeleteOnClose)
+            self.eq_dialog.destroyed.connect(lambda: setattr(self, "eq_dialog", None))
+        self.eq_dialog.show()
+        self.eq_dialog.raise_()
+        self.eq_dialog.activateWindow()
+
+    def _console_search(self, text: str):
+        if self.nav.currentRow() != 0:
+            self.nav.setCurrentRow(0)
+        self.lib_search.setText(text)
+
+    def _stop_playback(self):
+        self.player.stop()
+        self.play_btn.setIcon(get_icon("play"))
+
+    def _apply_layout(self):
+        retro = themes.current().id != "classic"
+        self.console.setVisible(retro)
+        self.header_model.setVisible(retro)
+        self.header_led.setVisible(retro)
+        self.player_bar_frame.setVisible(not retro)
 
     def refresh_dashboard(self):
         stats = self.db.dashboard_stats(self.music_root)
@@ -2044,6 +2107,7 @@ class MusicWindow(QMainWindow):
 
         self.now_title.setText(f"⚡ [Lade Stream …] {t_title}")
         self.now_artist.setText(t_artist)
+        self.console.set_track(t_artist, t_title)
         self.bar_cover.setPixmap(get_cover_pixmap(cover_url, 56))
         self.now_audio_info.setText("Verbinde …")
         self.now_audio_info.show()
@@ -2065,6 +2129,8 @@ class MusicWindow(QMainWindow):
             self.bar_dl_btn.setEnabled(True)
             self.bar_dl_btn.setIcon(get_icon("download"))
             self.bar_dl_btn.setToolTip(tr("btn_add_to_library"))
+        self.console.keys["dl"].setEnabled(True)
+        self.console.keys["dl"].show()
 
         if hasattr(self, "mini_player"):
             self.mini_player.update_track(virtual_track)
@@ -2540,6 +2606,7 @@ class MusicWindow(QMainWindow):
                 self.bar_dl_btn.setEnabled(False)
                 self.bar_dl_btn.setIcon(get_icon("check"))
                 self.bar_dl_btn.setToolTip("Download gestartet")
+            self.console.keys["dl"].setEnabled(False)
             self.notify("Download gestartet", f"{track_info.get('title', 'Song')} wird heruntergeladen.")
 
     def _handle_search_hit(self, res: dict, switch_tab: bool = True):
@@ -3460,9 +3527,6 @@ class MusicWindow(QMainWindow):
         
         layout.addWidget(center_widget, 0)
 
-        self.retro_display = RetroDisplay()
-        layout.addWidget(self.retro_display, 0)
-
         # Right Zone: Volume Control
         right_widget = QWidget()
         right_widget.setMinimumWidth(180)
@@ -3491,14 +3555,15 @@ class MusicWindow(QMainWindow):
         right.addWidget(self.details_toggle_btn)
         right.addWidget(self.vol_btn)
         right.addWidget(self.vol_slider)
+        self.eq_btn = self._button("", self.open_equalizer, obj_name="playerBtn", icon=get_icon("equalizer"), icon_size=QSize(18, 18))
+        self.eq_btn.setToolTip(tr("eq_title"))
+        right.addWidget(self.eq_btn)
         right.addWidget(self.mini_btn)
         
         layout.addWidget(right_widget, 1)
 
         self.player.positionChanged.connect(self._on_position_changed)
         self.player.durationChanged.connect(self._on_duration_changed)
-        self.player.playbackStateChanged.connect(
-            lambda st: self.retro_display.spectrum.setPlaying(st == QMediaPlayer.PlayingState))
         return bar
 
     def _check_downloader_disclaimer(self):
@@ -3917,12 +3982,15 @@ class MusicWindow(QMainWindow):
         br = int(bitrate) if bitrate else 320
         self.now_audio_info.setText(f"{br} kbps | MP3")
         self.now_audio_info.show()
+        row = dict(track) if hasattr(track, "keys") else {}
+        self.console.set_track(t_artist, t_title or "", row.get("album") or "", row.get("year") or "", br, (self.current_idx or 0) + 1)
 
         if hasattr(self, "bar_fav_btn"):
             self.bar_fav_btn.setIcon(get_icon("heart-filled" if fav else "heart"))
 
         if hasattr(self, "bar_dl_btn"):
             self.bar_dl_btn.hide()
+            self.console.keys["dl"].hide()
             self._preview_track_info = None
 
 
@@ -3990,6 +4058,7 @@ class MusicWindow(QMainWindow):
 
     def _on_volume_changed(self, val: int):
         self.audio.setVolume(val / 100.0)
+        self.console.set_volume(val)
         self.db.set_setting("volume", str(val))
         if val == 0:
             self.vol_btn.setIcon(get_icon("volume-mute"))
@@ -4022,11 +4091,13 @@ class MusicWindow(QMainWindow):
         self.is_shuffle = not self.is_shuffle
         self.shuffle_btn.setStyleSheet("color: #3DDC63;" if self.is_shuffle else "")
         self.db.set_setting("shuffle", "1" if self.is_shuffle else "0")
+        self.console.set_flags(self.is_shuffle, self.is_repeat)
 
     def toggle_repeat(self):
         self.is_repeat = not self.is_repeat
         self.repeat_btn.setStyleSheet("color: #3DDC63;" if self.is_repeat else "")
         self.db.set_setting("repeat", "1" if self.is_repeat else "0")
+        self.console.set_flags(self.is_shuffle, self.is_repeat)
 
     def _on_media_status(self, status):
         if status == QMediaPlayer.EndOfMedia:
@@ -4043,14 +4114,14 @@ class MusicWindow(QMainWindow):
     def _on_position_changed(self, pos):
         self.timeline_slider.setValue(pos)
         self.time_cur.setText(time_text(pos / 1000))
-        secs = int(pos / 1000)
-        self.retro_display.clock.setText(f"{min(secs // 60, 99):02d}:{secs % 60:02d}")
+        self.console.set_position(pos, self.player.duration())
         if hasattr(self, "mini_player") and self.mini_player.isVisible():
             self.mini_player.update_position(pos, self.player.duration())
 
     def _on_duration_changed(self, dur):
         self.timeline_slider.setMaximum(dur)
         self.time_total.setText(time_text(dur / 1000))
+        self.console.set_position(self.player.position(), dur)
         if hasattr(self, "mini_player") and self.mini_player.isVisible():
             self.mini_player.update_position(self.player.position(), dur)
 
@@ -4193,6 +4264,10 @@ class MusicWindow(QMainWindow):
                 self.now_title.setText(tr("no_track_selected"))
             if hasattr(self, "now_artist"):
                 self.now_artist.setText(tr("select_song_hint"))
+            if hasattr(self, "console"):
+                self.console.set_track("", tr("no_track_selected"))
+        if hasattr(self, "console"):
+            self.console.retranslate(tr)
         if hasattr(self, "shuffle_btn"):
             self.shuffle_btn.setToolTip(tr("player_shuffle"))
         if hasattr(self, "prev_btn"):
@@ -4235,7 +4310,7 @@ class MusicWindow(QMainWindow):
             self.bar_cover.setPixmap(get_cover_pixmap("", 56))
         self.setWindowIcon(QApplication.instance().windowIcon())
         self.tray_icon.setIcon(QApplication.instance().windowIcon())
-        self.retro_display.refresh_theme()
+        self._apply_layout()
         for view in self.findChildren(QAbstractItemView):
             view.viewport().update()
 
