@@ -6,10 +6,8 @@ _ROOT = Path(__file__).resolve().parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from src import __version__
 from src.database.database import MusicDatabase
 from src.ui.ui import MusicWindow
 
@@ -43,41 +41,22 @@ if __name__ == "__main__":
 
     app = QApplication([])
     
-    from PySide6.QtGui import QPixmap, QPainter, QColor
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QSplashScreen
+    from src import __version__
+    from src.ui import theme
 
-    pix = QPixmap(400, 300)
-    pix.fill(QColor("#12161A"))
-    painter = QPainter(pix)
-    logo_path = base / "assets" / "logo.svg"
-    if logo_path.exists():
-        logo = QIcon(str(logo_path)).pixmap(100, 100)
-        painter.drawPixmap(150, 80, logo)
-    painter.setPen(QColor("#F4F4F4"))
-    font = painter.font()
-    font.setPixelSize(22)
-    font.setBold(True)
-    painter.setFont(font)
-    painter.drawText(pix.rect().adjusted(0, 0, 0, -60), Qt.AlignBottom | Qt.AlignHCenter, "M-Player")
-    painter.end()
+    # Theme first, so splash, window icon and every inline style already use it.
+    theme.install()
+    db = MusicDatabase(base / "music_library.db")
+    qss_path = base / "assets" / "themes" / "dark.qss"
+    qss = qss_path.read_text(encoding="utf-8") if qss_path.exists() else ""
+    active = theme.apply(app, db.get_setting("theme", theme.DEFAULT_THEME), qss)
 
-    splash = QSplashScreen(pix, Qt.WindowStaysOnTopHint)
+    splash = QSplashScreen(theme.splash_pixmap(active, __version__), Qt.WindowStaysOnTopHint)
     splash.show()
     app.processEvents()
 
-    png_path = base / "assets" / "icon.png"
-    ico_path = base / "assets" / "icon.ico"
-    if png_path.exists():
-        app.setWindowIcon(QIcon(str(png_path)))
-    elif ico_path.exists():
-        app.setWindowIcon(QIcon(str(ico_path)))
-    
-    db = MusicDatabase(base / "music_library.db")
-    theme_path = base / "assets" / "themes" / "dark.qss"
-    if theme_path.exists():
-        app.setStyleSheet(theme_path.read_text(encoding="utf-8"))
-    
     window = MusicWindow(db, base / "Music")
     QTimer.singleShot(1000, lambda: (window.show(), splash.finish(window)))
     

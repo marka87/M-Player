@@ -10,9 +10,9 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from PySide6.QtWidgets import QApplication
-from PySide6.QtGui import QPixmap, QImage, QPainter, QColor
+from PySide6.QtGui import QImage, QColor
 from mutagen.id3 import ID3, APIC
-from src.services.cover_enricher import get_or_create_thumbnail, extract_raw_cover, get_thumbnail_cache_dir
+from src.services.cover_enricher import get_or_create_thumbnail, extract_raw_cover
 from src.ui.ui import get_cover_pixmap
 
 

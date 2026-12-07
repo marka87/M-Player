@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import functools
-import os
 import random
-import shutil
 import threading
 from pathlib import Path
 
@@ -25,10 +23,13 @@ import sys
 import urllib.parse
 
 from src.database.database import MusicDatabase
-from src.services.downloader import DownloadCancelled, MusicDownloader, get_stream_url
-from src.services.metadata import TrackMetadata, safe_name, read_audio_tags, clean_artist_title, clean_track_id3
+from src.services.downloader import DownloadCancelled, MusicDownloader
+from src.services.metadata import SINGLES_FOLDERS, TrackMetadata, safe_name, read_audio_tags, clean_track_id3
 from src.ui.mini_player import MiniPlayerWindow
-from src.services.recommendations import fetch_recommendations
+from src.ui import theme as themes
+from src.ui.retro_widgets import RetroConsole
+from src.ui.eq_dialog import EqualizerDialog
+from src.services.audio_engine import AudioEngine, parse_gains
 from src.translations.i18n import LANGUAGES, set_language, get_language, tr
 
 
@@ -60,10 +61,10 @@ class GridCardDelegate(QStyledItemDelegate):
         is_selected = bool(option.state & QStyle.State_Selected)
 
         # Modern Dark Card Styling
-        bg_color = QColor("#222832") if is_hover else (QColor("#1A2421") if is_selected else QColor("#161A20"))
-        border_color = QColor("#3DDC63") if (is_hover or is_selected) else QColor("#262E38")
-        title_color = QColor("#FFFFFF")
-        artist_color = QColor("#A7A7A7")
+        bg_color = themes.qcolor("#222832") if is_hover else (themes.qcolor("#1A2421") if is_selected else themes.qcolor("#161A20"))
+        border_color = themes.qcolor("#3DDC63") if (is_hover or is_selected) else themes.qcolor("#262E38")
+        title_color = themes.qcolor("#FFFFFF")
+        artist_color = themes.qcolor("#A7A7A7")
 
         # Draw card background & border
         path = QPainterPath()
@@ -158,7 +159,7 @@ ICON_DIR = _APP_DIR / "assets" / "icons"
 def get_icon(name: str) -> QIcon:
     svg_path = ICON_DIR / f"{name}.svg"
     if svg_path.is_file():
-        return QIcon(str(svg_path))
+        return themes.themed_icon(svg_path)
     return QIcon()
 
 
@@ -204,7 +205,7 @@ def get_cover_pixmap(cover_source: str, size: int = 48) -> QPixmap:
                         except Exception:
                             pass
                         # 2. Folder cover.jpg fallback (for complete albums)
-                        if pix.isNull() and (p.parent / "cover.jpg").is_file():
+                        if pix.isNull() and p.parent.name not in SINGLES_FOLDERS and (p.parent / "cover.jpg").is_file():
                             pix.load(str(p.parent / "cover.jpg"))
                     else:
                         pix.load(str(p))
@@ -215,7 +216,7 @@ def get_cover_pixmap(cover_source: str, size: int = 48) -> QPixmap:
 
     if pix.isNull():
         pix = QPixmap(size, size)
-        pix.fill(QColor("#20262F"))
+        pix.fill(themes.qcolor("#20262F"))
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.Antialiasing)
         ico = get_icon("library").pixmap(int(size * 0.5), int(size * 0.5))
@@ -1196,6 +1197,8 @@ class MusicWindow(QMainWindow):
         self.music_root = Path(music_root)
         self.pool = QThreadPool()
         self.pool.setMaxThreadCount(3)
+        # Downloads get their own pool so search, preview and sync never wait behind them.
+        self.dl_pool = QThreadPool()
         self.cancelled = threading.Event()
         self.resumed = threading.Event()
         self.resumed.set()
@@ -1204,9 +1207,8 @@ class MusicWindow(QMainWindow):
         # Load persisted settings
         self.settings = self.db.load_all_settings()
         set_language(self.settings.get("language", "de"))
-        self.settings["theme"] = "dark.qss"
-        self.db.set_setting("theme", "dark.qss")
         self.music_root = Path(self.settings.get("music_folder", str(music_root)))
+        self.dl_pool.setMaxThreadCount(int(self.settings.get("parallel", "3") or 3))
         self.is_shuffle = (self.settings.get("shuffle", "0") == "1")
         self.is_repeat = (self.settings.get("repeat", "0") == "1")
         saved_vol = float(self.settings.get("volume", "75")) / 100.0
@@ -1220,9 +1222,11 @@ class MusicWindow(QMainWindow):
 
         # Media Player
         self.player = QMediaPlayer()
-        self.audio = QAudioOutput()
-        self.player.setAudioOutput(self.audio)
+        self.audio = AudioEngine(self.player, self)
         self.audio.setVolume(saved_vol)
+        self.audio.set_gains(parse_gains(self.settings.get("eq_gains", "")))
+        self.audio.set_eq_enabled(self.settings.get("eq_enabled", "0") == "1")
+        self.eq_dialog = None
         self.player.mediaStatusChanged.connect(self._on_media_status)
         self.player.errorOccurred.connect(self._on_player_error)
 
@@ -1273,7 +1277,7 @@ class MusicWindow(QMainWindow):
                 task.signals.done.connect(_cleanup)
             if hasattr(task.signals, "error"):
                 task.signals.error.connect(_cleanup)
-        self.pool.start(task)
+        (self.dl_pool if isinstance(task, DownloadTask) else self.pool).start(task)
 
     def _on_player_error(self, error, error_string=""):
         try:
@@ -1506,7 +1510,14 @@ class MusicWindow(QMainWindow):
         title_lbl = QLabel("M-Player")
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #F4F4F4;")
         header.addWidget(title_lbl)
+        # Retro-only header extras (model plate + power LED), toggled in _apply_layout
+        self.header_model = QLabel("DIGITAL AUDIO SYSTEM · MP-1000")
+        self.header_model.setObjectName("retroModel")
+        header.addWidget(self.header_model)
         header.addStretch()
+        self.header_led = QLabel()
+        self.header_led.setObjectName("retroLed")
+        header.addWidget(self.header_led)
 
         self.top_refresh_btn = self._button(tr("refresh_library"), self.run_sync_library, True, icon=get_icon("refresh"), icon_size=QSize(16, 16))
         self.top_refresh_btn.setShortcut("F5")
@@ -1609,7 +1620,7 @@ class MusicWindow(QMainWindow):
 
         # Permanent Library Stats Label
         self.sidebar_stats_lbl = QLabel(tr("loading_library"))
-        self.sidebar_stats_lbl.setObjectName("secondary")
+        self.sidebar_stats_lbl.setObjectName("sidebarStats")
         self.sidebar_stats_lbl.setAlignment(Qt.AlignCenter)
         self.sidebar_stats_lbl.setStyleSheet("font-size: 11px; padding: 6px 8px;")
         self.sidebar_stats_lbl.setWordWrap(True)
@@ -1651,11 +1662,63 @@ class MusicWindow(QMainWindow):
         body.addWidget(self.details_panel)
         self.details_panel.setVisible(False)
 
+        # Retro front panel (display + control strip), shown instead of the bottom bar in retro themes
+        self.console = self._build_console()
+        main_layout.addWidget(self.console)
+
         main_layout.addLayout(body, 1)
 
         # Bottom Mini Player
-        main_layout.addWidget(self._player_bar())
+        self.player_bar_frame = self._player_bar()
+        main_layout.addWidget(self.player_bar_frame)
+        self._apply_layout()
         self.nav.setCurrentRow(0)
+
+    def _build_console(self) -> RetroConsole:
+        c = RetroConsole(tr)
+        c.prevClicked.connect(lambda: self.skip(-1))
+        c.nextClicked.connect(lambda: self.skip(1))
+        c.playClicked.connect(self.toggle_play)
+        c.stopClicked.connect(self._stop_playback)
+        c.shuffleClicked.connect(self.toggle_shuffle)
+        c.repeatClicked.connect(self.toggle_repeat)
+        c.miniClicked.connect(self.toggle_mini_player)
+        c.downloadClicked.connect(self._download_preview_track)
+        c.eqClicked.connect(self.open_equalizer)
+        self.audio.levelsChanged.connect(c.set_levels)
+        c.keys["dl"].setToolTip(tr("btn_add_to_library"))
+        c.seekRequested.connect(lambda frac: self.player.setPosition(int(frac * self.player.duration())))
+        c.searchChanged.connect(self._console_search)
+        c.volumeChanged.connect(lambda v: self.vol_slider.setValue(v))
+        c.set_flags(self.is_shuffle, self.is_repeat)
+        c.set_volume(int(float(self.settings.get("volume", "75"))))
+        self.player.playbackStateChanged.connect(lambda st: c.set_playing(st == QMediaPlayer.PlayingState))
+        return c
+
+    def open_equalizer(self):
+        if self.eq_dialog is None:
+            self.eq_dialog = EqualizerDialog(self.audio, self.db, self)
+            self.eq_dialog.setAttribute(Qt.WA_DeleteOnClose)
+            self.eq_dialog.destroyed.connect(lambda: setattr(self, "eq_dialog", None))
+        self.eq_dialog.show()
+        self.eq_dialog.raise_()
+        self.eq_dialog.activateWindow()
+
+    def _console_search(self, text: str):
+        if self.nav.currentRow() != 0:
+            self.nav.setCurrentRow(0)
+        self.lib_search.setText(text)
+
+    def _stop_playback(self):
+        self.player.stop()
+        self.play_btn.setIcon(get_icon("play"))
+
+    def _apply_layout(self):
+        retro = themes.current().id != "classic"
+        self.console.setVisible(retro)
+        self.header_model.setVisible(retro)
+        self.header_led.setVisible(retro)
+        self.player_bar_frame.setVisible(not retro)
 
     def refresh_dashboard(self):
         stats = self.db.dashboard_stats(self.music_root)
@@ -2044,6 +2107,7 @@ class MusicWindow(QMainWindow):
 
         self.now_title.setText(f"⚡ [Lade Stream …] {t_title}")
         self.now_artist.setText(t_artist)
+        self.console.set_track(t_artist, t_title)
         self.bar_cover.setPixmap(get_cover_pixmap(cover_url, 56))
         self.now_audio_info.setText("Verbinde …")
         self.now_audio_info.show()
@@ -2065,6 +2129,8 @@ class MusicWindow(QMainWindow):
             self.bar_dl_btn.setEnabled(True)
             self.bar_dl_btn.setIcon(get_icon("download"))
             self.bar_dl_btn.setToolTip(tr("btn_add_to_library"))
+        self.console.keys["dl"].setEnabled(True)
+        self.console.keys["dl"].show()
 
         if hasattr(self, "mini_player"):
             self.mini_player.update_track(virtual_track)
@@ -2540,6 +2606,7 @@ class MusicWindow(QMainWindow):
                 self.bar_dl_btn.setEnabled(False)
                 self.bar_dl_btn.setIcon(get_icon("check"))
                 self.bar_dl_btn.setToolTip("Download gestartet")
+            self.console.keys["dl"].setEnabled(False)
             self.notify("Download gestartet", f"{track_info.get('title', 'Song')} wird heruntergeladen.")
 
     def _handle_search_hit(self, res: dict, switch_tab: bool = True):
@@ -3091,16 +3158,11 @@ class MusicWindow(QMainWindow):
         return page
 
     def update_queue_stats(self):
-        db_stats = self.db.queue_stats()
-        in_mem_aktiv = sum(1 for item in getattr(self, "queue_model", None).items if "Lädt" in item.get("status", "")) if hasattr(self, "queue_model") else 0
-        in_mem_wartend = sum(1 for item in getattr(self, "queue_model", None).items if item.get("status") in ("In Warteschlange", "Bereit")) if hasattr(self, "queue_model") else 0
-        in_mem_fertig = sum(1 for item in getattr(self, "queue_model", None).items if item.get("status") == "Fertig") if hasattr(self, "queue_model") else 0
-        in_mem_failed = sum(1 for item in getattr(self, "queue_model", None).items if "Fehler" in item.get("status", "") or "Abgebrochen" in item.get("status", "")) if hasattr(self, "queue_model") else 0
-
-        total_aktiv = max(db_stats.get("aktiv", 0), in_mem_aktiv)
-        total_wartend = max(db_stats.get("wartend", 0), in_mem_wartend)
-        total_fertig = db_stats.get("fertig", 0) + in_mem_fertig
-        total_failed = db_stats.get("fehlgeschlagen", 0) + in_mem_failed
+        items = self.queue_model.items if hasattr(self, "queue_model") else []
+        total_aktiv = sum(1 for item in items if "Lädt" in item.get("status", ""))
+        total_wartend = sum(1 for item in items if item.get("status") in ("In Warteschlange", "Bereit"))
+        total_fertig = sum(1 for item in items if item.get("status") == "Fertig")
+        total_failed = sum(1 for item in items if "Fehler" in item.get("status", "") or "Abgebrochen" in item.get("status", ""))
 
         if hasattr(self, "stat_active_val"):
             self.stat_active_val.setText(str(total_aktiv))
@@ -3229,6 +3291,15 @@ class MusicWindow(QMainWindow):
         close_btn_top.clicked.connect(self._close_settings)
         header_row.addWidget(close_btn_top)
         layout.addLayout(header_row)
+
+        # Aussehen (Theme) – wirkt sofort
+        layout.addWidget(QLabel(tr("settings_theme")))
+        self.theme_combo = QComboBox()
+        for theme_id in themes.THEMES:
+            self.theme_combo.addItem(tr(f"theme_{theme_id}"), theme_id)
+        self.theme_combo.setCurrentIndex(self.theme_combo.findData(themes.current().id))
+        self.theme_combo.currentIndexChanged.connect(lambda _: self.switch_theme(self.theme_combo.currentData()))
+        layout.addWidget(self.theme_combo)
 
         # Musikordner
         layout.addWidget(QLabel(tr("settings_music_folder")))
@@ -3484,6 +3555,9 @@ class MusicWindow(QMainWindow):
         right.addWidget(self.details_toggle_btn)
         right.addWidget(self.vol_btn)
         right.addWidget(self.vol_slider)
+        self.eq_btn = self._button("", self.open_equalizer, obj_name="playerBtn", icon=get_icon("equalizer"), icon_size=QSize(18, 18))
+        self.eq_btn.setToolTip(tr("eq_title"))
+        right.addWidget(self.eq_btn)
         right.addWidget(self.mini_btn)
         
         layout.addWidget(right_widget, 1)
@@ -3564,7 +3638,7 @@ class MusicWindow(QMainWindow):
         if hasattr(self, "_switch_downloads_tab"):
             self._switch_downloads_tab(2)
 
-        for step, (row_idx, track) in enumerate(items, 1):
+        for row_idx, track in items:
             q_idx = self.queue_model.add_task(
                 track.title,
                 track.artist,
@@ -3572,7 +3646,7 @@ class MusicWindow(QMainWindow):
                 track_obj=track
             )
             task = DownloadTask(
-                track, row_idx, q_idx, step, len(items),
+                track, row_idx, q_idx, 1, 1,
                 self.music_root, self.db, self.cancelled, self.resumed
             )
             task.signals.progress.connect(self._on_download_progress)
@@ -3619,8 +3693,8 @@ class MusicWindow(QMainWindow):
             self.queue_summary.setText("Downloads werden fortgesetzt.")
 
     def cancel_download(self):
+        # Queued tasks still start, see the flag and end as "Abgebrochen" right away.
         self.cancelled.set()
-        self.pool.clear()
         self.queue_summary.setText("Abbruch angefordert.")
 
     def retry_failed_downloads(self):
@@ -3836,12 +3910,19 @@ class MusicWindow(QMainWindow):
         if not hasattr(self, "selected_playlist_name") or not self.selected_playlist_name:
             return
         name = self.selected_playlist_name
-        added, removed = self.db.sync_library(self.music_root)
-        self.refresh_library()
-        self.refresh_playlists()
-        self._open_playlist_detail(name)
-        QMessageBox.information(self, "Playlist synchronisiert",
-                                f"Playlist '{name}' abgeglichen:\n+ {added} neu importiert\n- {removed} bereinigt.")
+        task = SyncLibraryTask(self.db, self.music_root)
+
+        def on_done(res):
+            added, removed = res
+            self.refresh_library()
+            self.refresh_playlists()
+            self._open_playlist_detail(name)
+            QMessageBox.information(self, "Playlist synchronisiert",
+                                    f"Playlist '{name}' abgeglichen:\n+ {added} neu importiert\n- {removed} bereinigt.")
+
+        task.signals.done.connect(on_done)
+        task.signals.error.connect(lambda e: QMessageBox.critical(self, "Fehler", e))
+        self.start_task(task)
 
     def new_playlist(self):
         name, ok = QInputDialog.getText(self, "Neue Playlist", "Playlist-Name:")
@@ -3901,12 +3982,15 @@ class MusicWindow(QMainWindow):
         br = int(bitrate) if bitrate else 320
         self.now_audio_info.setText(f"{br} kbps | MP3")
         self.now_audio_info.show()
+        row = dict(track) if hasattr(track, "keys") else {}
+        self.console.set_track(t_artist, t_title or "", row.get("album") or "", row.get("year") or "", br, (self.current_idx or 0) + 1)
 
         if hasattr(self, "bar_fav_btn"):
             self.bar_fav_btn.setIcon(get_icon("heart-filled" if fav else "heart"))
 
         if hasattr(self, "bar_dl_btn"):
             self.bar_dl_btn.hide()
+            self.console.keys["dl"].hide()
             self._preview_track_info = None
 
 
@@ -3974,6 +4058,7 @@ class MusicWindow(QMainWindow):
 
     def _on_volume_changed(self, val: int):
         self.audio.setVolume(val / 100.0)
+        self.console.set_volume(val)
         self.db.set_setting("volume", str(val))
         if val == 0:
             self.vol_btn.setIcon(get_icon("volume-mute"))
@@ -4006,11 +4091,13 @@ class MusicWindow(QMainWindow):
         self.is_shuffle = not self.is_shuffle
         self.shuffle_btn.setStyleSheet("color: #3DDC63;" if self.is_shuffle else "")
         self.db.set_setting("shuffle", "1" if self.is_shuffle else "0")
+        self.console.set_flags(self.is_shuffle, self.is_repeat)
 
     def toggle_repeat(self):
         self.is_repeat = not self.is_repeat
         self.repeat_btn.setStyleSheet("color: #3DDC63;" if self.is_repeat else "")
         self.db.set_setting("repeat", "1" if self.is_repeat else "0")
+        self.console.set_flags(self.is_shuffle, self.is_repeat)
 
     def _on_media_status(self, status):
         if status == QMediaPlayer.EndOfMedia:
@@ -4027,12 +4114,14 @@ class MusicWindow(QMainWindow):
     def _on_position_changed(self, pos):
         self.timeline_slider.setValue(pos)
         self.time_cur.setText(time_text(pos / 1000))
+        self.console.set_position(pos, self.player.duration())
         if hasattr(self, "mini_player") and self.mini_player.isVisible():
             self.mini_player.update_position(pos, self.player.duration())
 
     def _on_duration_changed(self, dur):
         self.timeline_slider.setMaximum(dur)
         self.time_total.setText(time_text(dur / 1000))
+        self.console.set_position(self.player.position(), dur)
         if hasattr(self, "mini_player") and self.mini_player.isVisible():
             self.mini_player.update_position(self.player.position(), dur)
 
@@ -4102,7 +4191,7 @@ class MusicWindow(QMainWindow):
         dialog = TagEditorDialog(track, self)
         if dialog.exec():
             vals = dialog.values()
-            self.db.update_track_tags(
+            ok = self.db.update_track_tags(
                 track["id"],
                 vals["title"],
                 vals["artist"],
@@ -4111,6 +4200,10 @@ class MusicWindow(QMainWindow):
                 vals["genre"]
             )
             self.refresh_library()
+            if not ok:
+                QMessageBox.warning(self, "Tags nicht gespeichert",
+                                    "Die Datei konnte nicht beschrieben werden (gesperrt oder schreibgeschützt?).\n"
+                                    "Die Änderung ist nur in der Bibliothek gespeichert.")
 
     def _re_download(self, track):
         if track["source_url"]:
@@ -4171,6 +4264,10 @@ class MusicWindow(QMainWindow):
                 self.now_title.setText(tr("no_track_selected"))
             if hasattr(self, "now_artist"):
                 self.now_artist.setText(tr("select_song_hint"))
+            if hasattr(self, "console"):
+                self.console.set_track("", tr("no_track_selected"))
+        if hasattr(self, "console"):
+            self.console.retranslate(tr)
         if hasattr(self, "shuffle_btn"):
             self.shuffle_btn.setToolTip(tr("player_shuffle"))
         if hasattr(self, "prev_btn"):
@@ -4201,6 +4298,21 @@ class MusicWindow(QMainWindow):
             self.detail_del_btn.setText(tr("details_delete"))
         if hasattr(self, "detail_tab_similar"):
             self.detail_tab_similar.setText(tr("details_similar"))
+
+    def switch_theme(self, theme_id: str):
+        if not theme_id or theme_id == themes.current().id:
+            return
+        active = themes.apply(QApplication.instance(), theme_id)
+        self.settings["theme"] = active.id
+        self.db.set_setting("theme", active.id)
+        get_cover_pixmap.cache_clear()
+        if not self.current_track:
+            self.bar_cover.setPixmap(get_cover_pixmap("", 56))
+        self.setWindowIcon(QApplication.instance().windowIcon())
+        self.tray_icon.setIcon(QApplication.instance().windowIcon())
+        self._apply_layout()
+        for view in self.findChildren(QAbstractItemView):
+            view.viewport().update()
 
     def _rebuild_all_pages(self):
         curr_page = self.pages.currentIndex() if hasattr(self, "pages") else 0
@@ -4240,6 +4352,6 @@ class MusicWindow(QMainWindow):
         }
         self.settings.update(new_settings)
         self.db.save_settings_dict(new_settings)
-        self.pool.setMaxThreadCount(int(self.parallel.currentText()))
+        self.dl_pool.setMaxThreadCount(int(self.parallel.currentText()))
         self.refresh_dashboard()
         QMessageBox.information(self, tr("settings_saved_title"), tr("settings_saved_msg"))
