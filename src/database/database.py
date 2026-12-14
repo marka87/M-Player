@@ -9,6 +9,12 @@ from pathlib import Path
 
 from src.services.metadata import safe_name
 
+_UPSERT_SQL = """INSERT INTO tracks (title, artist, album, year, track_number, genre, source_url, file_path, duration, bitrate, collection)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file_path) DO UPDATE SET
+    title=excluded.title, artist=excluded.artist, album=excluded.album, year=excluded.year,
+    track_number=excluded.track_number, genre=excluded.genre, source_url=excluded.source_url,
+    duration=excluded.duration, bitrate=excluded.bitrate, collection=excluded.collection"""
+
 
 class MusicDatabase:
     def __init__(self, path: Path | str) -> None:
@@ -52,30 +58,11 @@ class MusicDatabase:
                 FOREIGN KEY (track_id) REFERENCES tracks(id)
             )""")
             conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            conn.execute("""CREATE TABLE IF NOT EXISTS downloads (
-                id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'Bereit', progress REAL NOT NULL DEFAULT 0,
-                speed TEXT NOT NULL DEFAULT '', eta TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )""")
-            existing_dl = {row[1] for row in conn.execute("PRAGMA table_info(downloads)")}
-            if "playlist" not in existing_dl:
-                conn.execute("ALTER TABLE downloads ADD COLUMN playlist TEXT NOT NULL DEFAULT ''")
-
-            conn.execute("""CREATE TABLE IF NOT EXISTS favorites (
-                id INTEGER PRIMARY KEY, track_id INTEGER NOT NULL UNIQUE,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (track_id) REFERENCES tracks(id)
-            )""")
 
     def upsert(self, track: object, file_path: Path, duration: float = 0, bitrate: int = 0) -> None:
         values = (track.title, track.artist, track.album, track.year, track.track_number, track.genre, track.source_url, str(file_path), duration, bitrate, track.collection)
         with self._connection() as conn:
-            conn.execute("""INSERT INTO tracks (title, artist, album, year, track_number, genre, source_url, file_path, duration, bitrate, collection)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file_path) DO UPDATE SET
-                title=excluded.title, artist=excluded.artist, album=excluded.album, year=excluded.year,
-                track_number=excluded.track_number, genre=excluded.genre, source_url=excluded.source_url,
-                duration=excluded.duration, bitrate=excluded.bitrate, collection=excluded.collection""", values)
+            conn.execute(_UPSERT_SQL, values)
 
     def increment_play_count(self, track_id: int) -> None:
         with self._connection() as conn:
@@ -112,9 +99,6 @@ class MusicDatabase:
         with self._connection() as conn:
             return conn.execute("SELECT * FROM tracks" + clause + " " + order_by, values).fetchall()
 
-    def search(self, text: str = "", artist: str = "", album: str = "", genre: str = "") -> list[sqlite3.Row]:
-        return self.tracks(" ".join(part for part in (text, artist, album, genre) if part))
-
     def values_for(self, column: str) -> list[str]:
         if column not in {"artist", "album", "genre", "year"}:
             raise ValueError("Ungültige Filterspalte")
@@ -124,17 +108,13 @@ class MusicDatabase:
     def toggle_favorite(self, track_id: int) -> None:
         with self._connection() as conn:
             conn.execute("UPDATE tracks SET favorite = 1 - favorite WHERE id = ?", (track_id,))
-            fav = conn.execute("SELECT favorite FROM tracks WHERE id = ?", (track_id,)).fetchone()
-            if fav and fav[0] == 1:
-                conn.execute("INSERT OR IGNORE INTO favorites(track_id) VALUES (?)", (track_id,))
-            else:
-                conn.execute("DELETE FROM favorites WHERE track_id = ?", (track_id,))
 
-    def update_track_tags(self, track_id: int, title: str, artist: str, album: str, year: str = "", genre: str = "") -> None:
+    def update_track_tags(self, track_id: int, title: str, artist: str, album: str, year: str = "", genre: str = "") -> bool:
+        """Update DB and file tags. Returns False when the file tags could not be written."""
         with self._connection() as conn:
             row = conn.execute("SELECT file_path FROM tracks WHERE id = ?", (track_id,)).fetchone()
             if not row:
-                return
+                return False
             conn.execute("UPDATE tracks SET title = ?, artist = ?, album = ?, year = ?, genre = ? WHERE id = ?",
                          (title.strip(), artist.strip(), album.strip(), year.strip(), genre.strip(), track_id))
             file_path = Path(row[0])
@@ -149,36 +129,8 @@ class MusicDatabase:
                     if genre: tags["TCON"] = TCON(encoding=3, text=genre.strip())
                     tags.save(file_path, v2_version=3)
                 except Exception:
-                    pass
-
-    def record_download(self, url: str, title: str, artist: str = "", playlist: str = "", status: str = "Bereit") -> None:
-        with self._connection() as conn:
-            conn.execute("INSERT INTO downloads (url, title, artist, playlist, status, progress) VALUES (?, ?, ?, ?, ?, 0)",
-                         (url, title, artist, playlist, status))
-
-    def update_download(self, url: str, status: str, progress: float = 0, speed: str = "", eta: str = "") -> None:
-        with self._connection() as conn:
-            conn.execute("""UPDATE downloads SET status = ?, progress = ?, speed = ?, eta = ?
-                            WHERE id = (SELECT id FROM downloads WHERE url = ? ORDER BY id DESC LIMIT 1)""",
-                         (status, progress, speed, eta, url))
-
-    def get_downloads(self) -> list[sqlite3.Row]:
-        with self._connection() as conn:
-            return conn.execute("SELECT * FROM downloads ORDER BY id DESC LIMIT 100").fetchall()
-
-    def queue_stats(self) -> dict:
-        with self._connection() as conn:
-            rows = conn.execute("SELECT status, COUNT(*) as cnt FROM downloads GROUP BY status").fetchall()
-            status_map = {r["status"]: r["cnt"] for r in rows}
-            aktiv = status_map.get("Lädt...", 0)
-            wartend = status_map.get("In Warteschlange", 0) + status_map.get("Bereit", 0)
-            fertig = status_map.get("Fertig", 0)
-            fehlgeschlagen = status_map.get("Fehler", 0) + status_map.get("Abgebrochen", 0) + status_map.get("Fehlgeschlagen", 0)
-            return {"aktiv": aktiv, "wartend": wartend, "fertig": fertig, "fehlgeschlagen": fehlgeschlagen}
-
-    def stats(self) -> sqlite3.Row:
-        with self._connection() as conn:
-            return conn.execute("SELECT COUNT(*) songs, COUNT(DISTINCT album) albums, COUNT(DISTINCT artist) artists, COALESCE(SUM(duration), 0) duration FROM tracks").fetchone()
+                    return False
+            return True
 
     def playlist_names(self) -> list[str]:
         with self._connection() as conn:
@@ -211,7 +163,7 @@ class MusicDatabase:
 
     def load_all_settings(self) -> dict:
         defaults = {
-            "music_folder": str(self.path.parent),
+            "music_folder": str(self.path.parent / "Music"),
             "quality": "320",
             "parallel": "3",
             "auto_cover": "1",
@@ -246,7 +198,6 @@ class MusicDatabase:
                     except OSError:
                         pass
             conn.execute("DELETE FROM playlist_tracks WHERE track_id = ?", (track_id,))
-            conn.execute("DELETE FROM favorites WHERE track_id = ?", (track_id,))
             conn.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
             return True
 
@@ -265,7 +216,6 @@ class MusicDatabase:
             all_tracks = conn.execute("SELECT id, file_path FROM tracks WHERE collection = ?", (name,)).fetchall()
             for t_id, f_path in all_tracks:
                 if not Path(f_path).exists():
-                    conn.execute("DELETE FROM favorites WHERE track_id = ?", (t_id,))
                     conn.execute("DELETE FROM tracks WHERE id = ?", (t_id,))
             return True
 
@@ -277,7 +227,6 @@ class MusicDatabase:
             for t_id, f_path in db_tracks:
                 if not Path(f_path).exists():
                     conn.execute("DELETE FROM playlist_tracks WHERE track_id = ?", (t_id,))
-                    conn.execute("DELETE FROM favorites WHERE track_id = ?", (t_id,))
                     conn.execute("DELETE FROM tracks WHERE id = ?", (t_id,))
                     removed += 1
         return removed
@@ -290,7 +239,7 @@ class MusicDatabase:
         music_root = Path(music_root)
         files = list(music_root.rglob("*.mp3"))
         total = len(files)
-        added, removed = 0, 0
+        added = 0
 
         def _enrich_album(fp: Path, art: str, tit: str, alb: str, yr: str) -> tuple[str, str]:
             if resolve_albums and (not alb or alb in ("Unbekanntes Album", "Einzeltitel", "Single", fp.parent.name)):
@@ -307,64 +256,52 @@ class MusicDatabase:
                     return disc_alb, yr or disc_yr or ""
             return alb, yr
 
+        removed = self.cleanup_missing_files()
         with self._connection() as conn:
-            db_tracks = conn.execute("SELECT id, file_path FROM tracks").fetchall()
-            for t_id, f_path in db_tracks:
-                if not Path(f_path).exists():
-                    conn.execute("DELETE FROM playlist_tracks WHERE track_id = ?", (t_id,))
-                    conn.execute("DELETE FROM favorites WHERE track_id = ?", (t_id,))
-                    conn.execute("DELETE FROM tracks WHERE id = ?", (t_id,))
-                    removed += 1
-
             existing_rows = conn.execute("SELECT id, file_path, album, artist, title FROM tracks").fetchall()
-            existing_map = {row[1]: (row[0], row[2], row[3], row[4]) for row in existing_rows}
+        existing_map = {row[1]: (row[0], row[2], row[3], row[4]) for row in existing_rows}
 
-            for i, file_path in enumerate(files, 1):
-                if progress_callback:
-                    progress_callback(i, total, file_path.stem)
+        # Online lookups run outside any open transaction so downloads never hit "database is locked".
+        for i, file_path in enumerate(files, 1):
+            if progress_callback:
+                progress_callback(i, total, file_path.stem)
 
-                if str(file_path) in existing_map:
-                    t_id, t_alb, t_art, t_tit = existing_map[str(file_path)]
-                    new_alb, new_yr = _enrich_album(file_path, t_art, t_tit, t_alb, "")
-                    if new_alb != t_alb:
+            if str(file_path) in existing_map:
+                t_id, t_alb, t_art, t_tit = existing_map[str(file_path)]
+                new_alb, new_yr = _enrich_album(file_path, t_art, t_tit, t_alb, "")
+                if new_alb != t_alb:
+                    with self._connection() as conn:
                         conn.execute("UPDATE tracks SET album = ?, year = COALESCE(NULLIF(year, ''), ?) WHERE id = ?",
                                      (new_alb, new_yr, t_id))
-                    continue
+                continue
 
-                try:
-                    audio = MP3(file_path)
-                    tags = ID3(file_path)
-                    title = str(tags.get("TIT2", file_path.stem))
-                    artist = str(tags.get("TPE1", "Unbekannter Artist"))
-                    album = str(tags.get("TALB", file_path.parent.name))
-                    year = str(tags.get("TDRC", ""))
-                    genre = str(tags.get("TCON", ""))
-                    collection = file_path.parent.name
-                    duration = audio.info.length if audio.info else 0
-                    bitrate = int(getattr(audio.info, "bitrate", 0) / 1000) if audio.info else 320
+            try:
+                audio = MP3(file_path)
+                tags = ID3(file_path)
+                title = str(tags.get("TIT2", file_path.stem))
+                artist = str(tags.get("TPE1", "Unbekannter Artist"))
+                album = str(tags.get("TALB", file_path.parent.name))
+                year = str(tags.get("TDRC", ""))
+                genre = str(tags.get("TCON", ""))
+                collection = file_path.parent.name
+                duration = audio.info.length if audio.info else 0
+                bitrate = int(getattr(audio.info, "bitrate", 0) / 1000) if audio.info else 320
 
-                    album, year = _enrich_album(file_path, artist, title, album, year)
+                album, year = _enrich_album(file_path, artist, title, album, year)
 
-                    track = TrackMetadata(
-                        title=title, artist=artist, album=album, year=year,
-                        genre=genre, collection=collection
-                    )
-                    conn.execute("""INSERT INTO tracks (title, artist, album, year, track_number, genre, source_url, file_path, duration, bitrate, collection)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(file_path) DO UPDATE SET
-                        title=excluded.title, artist=excluded.artist, album=excluded.album, year=excluded.year,
-                        track_number=excluded.track_number, genre=excluded.genre, source_url=excluded.source_url,
-                        duration=excluded.duration, bitrate=excluded.bitrate, collection=excluded.collection""",
-                        (track.title, track.artist, track.album, track.year, track.track_number, track.genre, track.source_url, str(file_path), duration, bitrate, track.collection))
-                    if collection and collection not in ("Einzeltitel", "Single", music_root.name, ".covers"):
+                track = TrackMetadata(
+                    title=title, artist=artist, album=album, year=year,
+                    genre=genre, collection=collection
+                )
+                self.upsert(track, file_path, duration, bitrate)
+                if collection and collection not in ("Einzeltitel", "Single", music_root.name, ".covers"):
+                    with self._connection() as conn:
                         t_row = conn.execute("SELECT id FROM tracks WHERE file_path = ?", (str(file_path),)).fetchone()
-                        if t_row:
-                            conn.execute("INSERT OR IGNORE INTO playlists(name) VALUES (?)", (collection.strip(),))
-                            pl_id = conn.execute("SELECT id FROM playlists WHERE name = ?", (collection.strip(),)).fetchone()[0]
-                            pos = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM playlist_tracks WHERE playlist_id = ?", (pl_id,)).fetchone()[0]
-                            conn.execute("INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position) VALUES (?, ?, ?)", (pl_id, t_row[0], pos))
-                    added += 1
-                except Exception:
-                    continue
+                    if t_row:
+                        self.add_to_playlist(collection.strip(), t_row[0])
+                added += 1
+            except Exception:
+                continue
 
         return added, removed
 
@@ -389,10 +326,6 @@ class MusicDatabase:
                 "duration": counts["duration"],
                 "size_bytes": total_bytes
             }
-
-    def retry_download(self, download_id: int) -> None:
-        with self._connection() as conn:
-            conn.execute("UPDATE downloads SET status = 'Bereit', progress = 0, speed = '', eta = '' WHERE id = ?", (download_id,))
 
     def find_duplicate_track(self, title: str = "", artist: str = "", source_url: str = "", file_path: str | Path = "") -> sqlite3.Row | None:
         with self._connection() as conn:
@@ -430,6 +363,8 @@ class MusicDatabase:
             d["_clean_title"] = c_title.lower()
             d["_clean_artist"] = c_artist.lower()
             items.append(d)
+        # Sorted by duration, the inner loop can stop as soon as the gap exceeds the tolerance.
+        items.sort(key=lambda t: float(t.get("duration") or 0))
 
         parent = list(range(len(items)))
 
@@ -460,9 +395,8 @@ class MusicDatabase:
                 dur_b = float(item_b.get("duration") or 0)
 
                 # Duration check: if both have duration > 0, check tolerance
-                if dur_a > 0 and dur_b > 0:
-                    if abs(dur_a - dur_b) > duration_tolerance:
-                        continue
+                if dur_a > 0 and dur_b - dur_a > duration_tolerance:
+                    break
 
                 title_b = item_b["_clean_title"]
                 artist_b = item_b["_clean_artist"]

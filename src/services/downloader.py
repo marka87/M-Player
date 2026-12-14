@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import os
 import shutil
 import tempfile
@@ -19,7 +18,7 @@ import yt_dlp
 from spotipy.oauth2 import SpotifyClientCredentials
 
 from src.database.database import MusicDatabase
-from src.services.metadata import TrackMetadata, target_path, write_id3, save_playlist_json
+from src.services.metadata import SINGLES_FOLDERS, TrackMetadata, target_path, write_id3, save_playlist_json
 
 Progress = Callable[[float, str, str, str], None]
 
@@ -208,6 +207,8 @@ class MusicDownloader:
         return sources
 
     def _download_one(self, track: TrackMetadata, index: int, total: int, progress: Progress) -> None:
+        self._check_cancelled()
+        quality = self.database.get_setting("quality", "320") or "320"
         with tempfile.TemporaryDirectory(prefix="offline_music_") as temp:
             temp_dir = Path(temp)
             job_name = uuid.uuid4().hex
@@ -235,8 +236,8 @@ class MusicDownloader:
                 "no_warnings": True,
                 "concurrent_fragment_downloads": 4,
                 "progress_hooks": [hook],
-                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
-                "postprocessor_args": {"FFmpegExtractAudio": ["-codec:a", "libmp3lame", "-b:a", "320k"]},
+                "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": quality}],
+                "postprocessor_args": {"FFmpegExtractAudio": ["-codec:a", "libmp3lame", "-b:a", f"{quality}k"]},
                 "extractor_args": {"youtube": {"player_client": ["android", "ios", "mweb"]}},
             }
             ffmpeg_path = shutil.which("ffmpeg")
@@ -280,18 +281,19 @@ class MusicDownloader:
 
             # High-res cover enrichment during download (iTunes 1000x1000, Deezer, YouTube)
             cover_data = None
-            try:
-                from src.services.cover_enricher import CoverEnricher
-                enricher = CoverEnricher(timeout=5)
-                clean_title = re.sub(r'\(.*?\)|\[.*?\]', '', track.title).strip()
-                cover_data = enricher.find_cover(
-                    track.artist, track.album,
-                    source_url=track.source_url,
-                    music_root=self.library_root,
-                    title=clean_title
-                )
-            except Exception:
-                pass
+            if self.database.get_setting("auto_cover", "1") == "1":
+                try:
+                    from src.services.cover_enricher import CoverEnricher
+                    enricher = CoverEnricher(timeout=5)
+                    clean_title = re.sub(r'\(.*?\)|\[.*?\]', '', track.title).strip()
+                    cover_data = enricher.find_cover(
+                        track.artist, track.album,
+                        source_url=track.source_url,
+                        music_root=self.library_root,
+                        title=clean_title
+                    )
+                except Exception:
+                    pass
 
             if not cover_data and track.cover_url:
                 from src.services.metadata import download_cover
@@ -311,7 +313,9 @@ class MusicDownloader:
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination = self._unused_path(destination)
             shutil.move(str(files[0]), destination)
-            if cover and not (destination.parent / "cover.jpg").exists():
+            # Singles share one folder, so a folder cover would be wrong for all but the first.
+            is_single = destination.parent.name in SINGLES_FOLDERS
+            if cover and not is_single and not (destination.parent / "cover.jpg").exists():
                 (destination.parent / "cover.jpg").write_bytes(cover[0])
             save_playlist_json(destination.parent, track.collection or "Einzeltitel", track.source_url, total)
             from mutagen.mp3 import MP3
@@ -395,45 +399,10 @@ def _extract_stream_url(youtube_url: str) -> str | None:
         except Exception:
             continue
 
-    # Fallback to browser cookies if local extraction failed
-    if not cookie_opts:
-        for browser in ("firefox", "vivaldi", "chrome", "edge", "brave"):
-            try:
-                opts = {
-                    "format": "ba/bestaudio/best",
-                    "quiet": True,
-                    "no_warnings": True,
-                    "skip_download": True,
-                    "logger": silent,
-                    "cookiesfrombrowser": (browser,),
-                }
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(youtube_url, download=False)
-                    if not info:
-                        continue
-                    if "entries" in info and info["entries"]:
-                        info = info["entries"][0]
-                    stream_url = info.get("url")
-                    if not stream_url and "formats" in info:
-                        audios = [f for f in info["formats"] if f.get("acodec") != "none" and f.get("url")]
-                        if audios:
-                            stream_url = audios[-1].get("url")
-                    if stream_url:
-                        return stream_url
-            except Exception:
-                continue
-
     return None
 
 
-@functools.lru_cache(maxsize=128)
 def get_stream_url(youtube_url: str) -> str | None:
-    """Extract direct audio streaming URL via yt-dlp without downloading."""
-    url = _extract_stream_url(youtube_url)
-    if not url:
-        try:
-            get_stream_url.cache_clear()
-        except Exception:
-            pass
-    return url
+    """Extract direct audio streaming URL via yt-dlp without downloading (not cached: YouTube URLs expire)."""
+    return _extract_stream_url(youtube_url)
 

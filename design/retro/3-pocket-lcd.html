@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>M-Player · Retro 3 · Pocket LCD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=VT323&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* Shared layout for all retro variants. Colors and materials come from CSS variables set by each style file. */
+* { box-sizing: border-box; margin: 0; }
+body {
+  min-height: 100vh; display: grid; place-items: center; padding: 32px;
+  background: var(--room); font-family: var(--ui-font); color: var(--label);
+}
+.device {
+  width: 1280px; border-radius: var(--radius); padding: 18px 22px 22px;
+  background: var(--chassis); box-shadow: var(--chassis-shadow);
+}
+
+/* Header strip */
+.brand { display: flex; align-items: center; gap: 24px; padding: 2px 6px 14px; }
+.logo { font: 700 22px/1 var(--brand-font); letter-spacing: 4px; color: var(--brand); }
+.logo small { display: block; font-size: 9px; letter-spacing: 3px; margin-top: 4px; opacity: .7; }
+.model { flex: 1; font-size: 10px; letter-spacing: 3px; opacity: .6; }
+.power { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: 2px; }
+
+.led { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--led-off); }
+.led.on, nav button.on .led { background: var(--led-on); box-shadow: 0 0 8px var(--led-on); }
+
+/* Display window */
+.display {
+  display: grid; grid-template-columns: 300px 1fr 330px; gap: 26px;
+  padding: 20px 24px; border-radius: var(--disp-radius);
+  background: var(--glass); box-shadow: var(--glass-shadow); position: relative; overflow: hidden;
+}
+.disp-mid { min-width: 0; }
+.display::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--glass-overlay); }
+
+.seg { display: block; height: 100%; width: auto; overflow: visible; }
+.seg .on { fill: var(--on); filter: var(--glow); }
+.seg .off { fill: var(--off); }
+
+.ind { display: flex; gap: 12px; font: 700 11px var(--ind-font); letter-spacing: 1px; align-items: center; }
+.ind b { color: var(--off-text); font-weight: 700; }
+.ind b.lit { color: var(--on); text-shadow: var(--text-glow); }
+.ind.small span { height: 22px; display: inline-block; }
+.time { height: 96px; margin: 12px 0 10px; }
+
+.matrix { height: 58px; overflow: hidden; position: relative; font: var(--matrix-weight) var(--matrix-size)/58px var(--matrix-font); color: var(--on); text-shadow: var(--text-glow); }
+.matrix::after { content: ""; position: absolute; inset: 0; background: var(--dot-mask); pointer-events: none; }
+.marquee { display: flex; width: max-content; animation: scroll 16s linear infinite; white-space: nowrap; }
+.marquee span { padding-right: 140px; }
+@keyframes scroll { to { transform: translateX(-50%); } }
+.sub { font: 13px var(--ind-font); letter-spacing: 2px; color: var(--on-dim); margin: 4px 0 14px; }
+
+.seek { display: grid; grid-template-columns: repeat(48, 1fr); gap: 3px; }
+.seek i { height: 9px; background: var(--off); border-radius: var(--cell-radius); }
+.seek i.on { background: var(--on); box-shadow: var(--cell-glow); }
+.seek-labels { display: flex; justify-content: space-between; font: 11px var(--ind-font); color: var(--on-dim); margin-top: 6px; }
+
+.spectrum { display: flex; gap: 4px; height: 128px; }
+.spectrum .col { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.spectrum i { flex: 1; background: var(--off); border-radius: var(--cell-radius); }
+.spectrum i.on { background: var(--on); box-shadow: var(--cell-glow); }
+.spectrum i:nth-child(-n+3).on { background: var(--peak); box-shadow: var(--peak-glow); }
+.vu { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 700 10px var(--ind-font); color: var(--on-dim); }
+.vu-row { flex: 1; display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
+.vu-row i { height: 7px; background: var(--off); border-radius: var(--cell-radius); }
+.vu-row i.on { background: var(--on); box-shadow: var(--cell-glow); }
+.vu-row i:nth-child(n+20).on { background: var(--peak); box-shadow: var(--peak-glow); }
+
+/* Control strip */
+.controls { display: flex; align-items: center; gap: 28px; padding: 18px 6px; }
+.keys { display: flex; gap: 10px; }
+.keys button, nav button { font-family: var(--ui-font); cursor: pointer; border: none; }
+.keys button {
+  width: 58px; height: 44px; font-size: 18px; color: var(--key-text);
+  background: var(--key); box-shadow: var(--key-shadow); border-radius: var(--key-radius);
+}
+.keys button:active { transform: translateY(2px); box-shadow: var(--key-shadow-pressed); }
+.keys button.main { width: 74px; }
+.keys button.small { width: auto; padding: 0 14px; font-size: 10px; letter-spacing: 2px; font-weight: 700; }
+.keys button.small.on { color: var(--accent); }
+.search { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.search label, .volume label { font-size: 9px; letter-spacing: 3px; opacity: .7; }
+.search input {
+  height: 36px; padding: 0 14px; border: none; outline: none; border-radius: var(--key-radius);
+  background: var(--input); color: var(--on); font: 15px var(--ind-font); box-shadow: var(--input-shadow);
+}
+.search input::placeholder { color: var(--off-text); }
+.volume { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 14px; align-items: center; }
+.volume label { grid-column: 1 / -1; margin-bottom: 4px; }
+.knob {
+  --rot: 0deg; width: 58px; height: 58px; border-radius: 50%; position: relative; cursor: ns-resize;
+  background: var(--knob); box-shadow: var(--knob-shadow); transform: rotate(var(--rot));
+}
+.knob .mark { position: absolute; left: 50%; top: 6px; width: 3px; height: 12px; margin-left: -1.5px; border-radius: 2px; background: var(--accent); }
+.vol-val { height: 38px; padding: 6px 10px; border-radius: 6px; background: var(--glass); box-shadow: var(--glass-shadow); }
+
+/* Library */
+main { display: grid; grid-template-columns: 210px 1fr; gap: 18px; }
+nav { display: flex; flex-direction: column; gap: 6px; }
+nav button {
+  display: flex; align-items: center; gap: 12px; height: 38px; padding: 0 14px; text-align: left;
+  font-size: 11px; font-weight: 700; letter-spacing: 2px; color: var(--key-text);
+  background: var(--key); box-shadow: var(--key-shadow); border-radius: var(--key-radius);
+}
+.stats { margin-top: auto; padding: 14px; border-radius: var(--disp-radius); background: var(--glass); box-shadow: var(--glass-shadow); font: 11px var(--ind-font); color: var(--on-dim); display: grid; gap: 4px; }
+.stats b { color: var(--on); text-shadow: var(--text-glow); font-size: 16px; }
+.list { border-radius: var(--disp-radius); background: var(--glass); box-shadow: var(--glass-shadow); padding: 8px 0; font-family: var(--list-font); max-height: 420px; overflow: auto; scrollbar-color: var(--off-text) transparent; }
+.list-head, .row { display: grid; grid-template-columns: 64px 2fr 1.4fr 1.6fr 64px 64px; gap: 12px; padding: 0 18px; }
+.list-head { font: 700 10px var(--ind-font); letter-spacing: 2px; color: var(--off-text); padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.row { font-size: var(--list-size); line-height: 32px; color: var(--on-dim); cursor: default; border-bottom: 1px solid var(--rule); }
+.row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row:hover { background: var(--row-hover); }
+.row.playing { color: var(--on); text-shadow: var(--text-glow); background: var(--row-active); }
+.row.playing span:first-child::before { content: "▶ "; }
+</style>
+<style>
+/* Variant 3: early-80s pocket device – warm grey plastic, reflective green-grey LCD, no backlight. */
+:root {
+  --room: linear-gradient(160deg, #d8d2c4, #b9b2a2);
+  --ui-font: "Space Grotesk", "Segoe UI", sans-serif;
+  --brand-font: "Space Grotesk", sans-serif;
+  --ind-font: "VT323", monospace;
+  --list-font: "VT323", monospace; --list-size: 21px;
+  --matrix-font: "Silkscreen", monospace; --matrix-size: 38px; --matrix-weight: 400;
+
+  --radius: 26px;
+  --chassis: linear-gradient(180deg, #e9e4d8, #d3cdbf);
+  --chassis-shadow: 0 24px 50px rgba(60,50,30,.35), inset 0 2px 0 #fff, inset 0 -4px 0 #b4ad9d;
+  --label: #5d574c; --brand: #3d3a35;
+  --led-off: #6b2a1d; --led-on: #e8452c;
+
+  --disp-radius: 10px;
+  --glass: linear-gradient(170deg, #b5c093, #9aa57c);
+  --glass-shadow: inset 0 0 0 4px #4a4c40, inset 0 0 0 6px #6c6f5e, inset 4px 6px 14px rgba(0,0,0,.28);
+  --glass-overlay: linear-gradient(150deg, rgba(255,255,255,.22), transparent 35%);
+
+  /* Reflective LCD: dark pixels with a soft shadow on the glass instead of a glow. */
+  --on: #1f2617; --on-dim: #39432a; --off: rgba(31,38,23,.07); --off-text: rgba(31,38,23,.25);
+  --peak: #1f2617; --peak-glow: 2px 2px 0 rgba(31,38,23,.18);
+  --glow: drop-shadow(2px 3px 0 rgba(31,38,23,.18));
+  --text-glow: 2px 2px 0 rgba(31,38,23,.15);
+  --cell-glow: 2px 2px 0 rgba(31,38,23,.15); --cell-radius: 1px;
+  --dot-mask: none;
+
+  --key: linear-gradient(180deg, #8f8a80, #6f6b62); --key-text: #f3efe6; --key-radius: 22px;
+  --key-shadow: 0 4px 0 #4a4740, 0 6px 10px rgba(60,50,30,.35), inset 0 1px 0 rgba(255,255,255,.3);
+  --key-shadow-pressed: 0 1px 0 #4a4740, inset 0 2px 4px rgba(0,0,0,.3);
+  --accent: #e8452c;
+  --input: #a9b488; --input-shadow: inset 0 0 0 3px #4a4c40, inset 3px 4px 10px rgba(0,0,0,.25);
+  --knob: radial-gradient(circle at 40% 35%, #f6f2e9, #c9c2b2 75%);
+  --knob-shadow: 0 6px 12px rgba(60,50,30,.4), inset 0 -3px 6px rgba(0,0,0,.15);
+  --rule: rgba(31,38,23,.12); --row-hover: rgba(31,38,23,.05); --row-active: rgba(31,38,23,.1);
+}
+.keys button.main { background: linear-gradient(180deg, #ef5a3f, #c93a22); }
+.keys button.small.on { color: #fff; background: linear-gradient(180deg, #ef5a3f, #c93a22); }
+nav button.on { color: #fff; background: linear-gradient(180deg, #5f5b53, #45423c); }
+.vol-val { padding: 6px 10px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+// Shared mock-up logic for the retro M-Player designs: builds the layout and animates the display.
+// Each style file only supplies CSS; this script is identical for all three.
+
+const TRACKS = [
+  ["Faithless", "God Is a DJ", "Sunday 8PM", 1998, 248],
+  ["Queen", "Bohemian Rhapsody", "A Night at the Opera", 1975, 355],
+  ["Daft Punk", "Digital Love", "Discovery", 2001, 301],
+  ["Kraftwerk", "Computerliebe", "Computerwelt", 1981, 434],
+  ["Massive Attack", "Teardrop", "Mezzanine", 1998, 330],
+  ["Moby", "Porcelain", "Play", 1999, 241],
+  ["Air", "Sexy Boy", "Moon Safari", 1998, 298],
+  ["The Prodigy", "Breathe", "The Fat of the Land", 1997, 335],
+  ["Jean-Michel Jarre", "Oxygène, Pt. 4", "Oxygène", 1976, 236],
+  ["Portishead", "Glory Box", "Dummy", 1994, 306],
+  ["Underworld", "Born Slippy .NUXX", "Trainspotting", 1996, 584],
+  ["Solomun", "Kackvogel", "Dance Baby", 2011, 412],
+];
+const NAV = ["Bibliothek", "Favoriten", "Playlists", "Entdecken", "Downloads", "Werkzeuge", "Einstellungen"];
+
+// 7-segment digit in a 50x100 box; unlit segments stay visible as "ghosts" like on a real LCD/VFD.
+const SEGS = {
+  a: [8, 0, 34, 10], b: [40, 8, 10, 38], c: [40, 54, 10, 38], d: [8, 90, 34, 10],
+  e: [0, 54, 10, 38], f: [0, 8, 10, 38], g: [8, 45, 34, 10],
+};
+const DIGITS = {
+  0: "abcdef", 1: "bc", 2: "abged", 3: "abgcd", 4: "fgbc", 5: "afgcd",
+  6: "afgedc", 7: "abc", 8: "abcdefg", 9: "abcdfg", "-": "g", " ": "",
+};
+
+function segText(text) {
+  let x = 0, body = "";
+  for (const ch of text) {
+    if (ch === ":") {
+      body += `<rect class="on" x="${x + 4}" y="26" width="10" height="10" rx="2"/><rect class="on" x="${x + 4}" y="64" width="10" height="10" rx="2"/>`;
+      x += 22;
+      continue;
+    }
+    const lit = DIGITS[ch] ?? "";
+    for (const [name, [sx, sy, w, h]] of Object.entries(SEGS)) {
+      body += `<rect class="${lit.includes(name) ? "on" : "off"}" x="${x + sx}" y="${sy}" width="${w}" height="${h}" rx="3"/>`;
+    }
+    x += 64;
+  }
+  return `<svg class="seg" viewBox="-6 -2 ${x + 4} 104" preserveAspectRatio="xMinYMid meet"><g transform="skewX(-7)">${body}</g></svg>`;
+}
+
+const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const cells = (n, cls) => Array.from({ length: n }, () => `<i class="${cls}"></i>`).join("");
+
+document.getElementById("app").innerHTML = `
+<div class="device">
+  <header class="brand">
+    <div class="logo">M-PLAYER<small>DIGITAL AUDIO SYSTEM</small></div>
+    <div class="model">MP-1000 · 320 KBPS · OFFLINE MUSIC MANAGER</div>
+    <div class="power"><span class="led on"></span>POWER</div>
+  </header>
+
+  <section class="display">
+    <div class="disp-left">
+      <div class="ind"><b id="i-play" class="lit">▶ PLAY</b><b id="i-pause">❚❚ PAUSE</b><b id="i-shuf">SHUFFLE</b><b id="i-rep" class="lit">REPEAT</b></div>
+      <div class="time" id="time"></div>
+      <div class="ind small"><b class="lit">TRACK</b><span id="trk"></span><b class="lit">MP3</b><b class="lit">320k</b><b>STEREO</b></div>
+    </div>
+    <div class="disp-mid">
+      <div class="matrix"><div class="marquee" id="marquee"></div></div>
+      <div class="sub" id="sub"></div>
+      <div class="seek" id="seek">${cells(48, "c")}</div>
+      <div class="seek-labels"><span id="pos">00:00</span><span id="len">00:00</span></div>
+    </div>
+    <div class="disp-right">
+      <div class="spectrum" id="spec">${Array.from({ length: 16 }, () => `<div class="col">${cells(12, "c")}</div>`).join("")}</div>
+      <div class="vu"><span>L</span><div class="vu-row" id="vu-l">${cells(24, "c")}</div></div>
+      <div class="vu"><span>R</span><div class="vu-row" id="vu-r">${cells(24, "c")}</div></div>
+    </div>
+  </section>
+
+  <section class="controls">
+    <div class="keys">
+      <button data-act="prev" title="Zurück">⏮</button>
+      <button data-act="play" class="main" title="Play/Pause">⏯</button>
+      <button data-act="stop" title="Stop">■</button>
+      <button data-act="next" title="Weiter">⏭</button>
+      <button data-act="shuf" class="small">SHUFFLE</button>
+      <button data-act="rep" class="small on">REPEAT</button>
+      <button data-act="mini" class="small">MINI</button>
+    </div>
+    <div class="search"><label>SUCHE</label><input placeholder="Titel, Artist, Album …"></div>
+    <div class="volume"><label>VOLUME</label><div class="knob" id="knob"><div class="mark"></div></div><div class="vol-val" id="vol"></div></div>
+  </section>
+
+  <main>
+    <nav>${NAV.map((n, i) => `<button class="${i === 0 ? "on" : ""}"><span class="led"></span>${n.toUpperCase()}</button>`).join("")}
+      <div class="stats"><div><b>${TRACKS.length * 41}</b> SONGS</div><div><b>87</b> ALBEN</div><div><b>12</b> PLAYLISTS</div></div>
+    </nav>
+    <div class="list">
+      <div class="list-head"><span>NR</span><span>TITEL</span><span>ARTIST</span><span>ALBUM</span><span>JAHR</span><span>ZEIT</span></div>
+      <div id="rows">${TRACKS.map((t, i) => `<div class="row" data-i="${i}"><span>${String(i + 1).padStart(2, "0")}</span><span>${t[1]}</span><span>${t[0]}</span><span>${t[2]}</span><span>${t[3]}</span><span>${mmss(t[4])}</span></div>`).join("")}</div>
+    </div>
+  </main>
+</div>`;
+
+const $ = (id) => document.getElementById(id);
+const state = { idx: 0, pos: 37, playing: true, vol: 75 };
+
+function loadTrack(i) {
+  state.idx = (i + TRACKS.length) % TRACKS.length;
+  state.pos = 0;
+  const [artist, title, album, year, len] = TRACKS[state.idx];
+  const text = `${artist} — ${title}`.toUpperCase();
+  $("marquee").innerHTML = `<span>${text}</span><span>${text}</span>`;
+  $("sub").textContent = `${album} · ${year}`.toUpperCase();
+  $("trk").innerHTML = segText(String(state.idx + 1).padStart(2, "0"));
+  $("len").textContent = mmss(len);
+  document.querySelectorAll(".row").forEach((r) => r.classList.toggle("playing", +r.dataset.i === state.idx));
+  render();
+}
+
+function render() {
+  const len = TRACKS[state.idx][4];
+  $("time").innerHTML = segText(mmss(state.pos));
+  $("pos").textContent = mmss(state.pos);
+  const lit = Math.round((state.pos / len) * 48);
+  document.querySelectorAll("#seek i").forEach((c, k) => c.classList.toggle("on", k < lit));
+  $("i-play").classList.toggle("lit", state.playing);
+  $("i-pause").classList.toggle("lit", !state.playing);
+  $("vol").innerHTML = segText(String(state.vol).padStart(2, " "));
+  $("knob").style.setProperty("--rot", `${-135 + state.vol * 2.7}deg`);
+}
+
+// Spectrum + VU: random target levels with peak decay, so it moves like a real analyzer.
+const levels = new Array(16).fill(0);
+function animate() {
+  const cols = document.querySelectorAll("#spec .col");
+  cols.forEach((col, k) => {
+    const target = state.playing ? Math.max(1, Math.round(12 * Math.random() ** (0.6 + k / 20))) : 0;
+    levels[k] = target > levels[k] ? target : Math.max(0, levels[k] - 1);
+    [...col.children].forEach((c, n) => c.classList.toggle("on", 11 - n < levels[k]));
+  });
+  for (const id of ["vu-l", "vu-r"]) {
+    const lvl = state.playing ? Math.round(14 + Math.random() * 9) : 0;
+    $(id).querySelectorAll("i").forEach((c, n) => c.classList.toggle("on", n < lvl));
+  }
+}
+
+setInterval(animate, 90);
+setInterval(() => {
+  if (!state.playing) return;
+  state.pos += 1;
+  if (state.pos >= TRACKS[state.idx][4]) loadTrack(state.idx + 1);
+  else render();
+}, 1000);
+
+document.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
+  const act = b.dataset.act;
+  if (act === "play") state.playing = !state.playing;
+  if (act === "stop") { state.playing = false; state.pos = 0; }
+  if (act === "prev") loadTrack(state.idx - 1);
+  if (act === "next") loadTrack(state.idx + 1);
+  if (act === "shuf") { b.classList.toggle("on"); $("i-shuf").classList.toggle("lit"); }
+  if (act === "rep") { b.classList.toggle("on"); $("i-rep").classList.toggle("lit"); }
+  render();
+}));
+document.querySelectorAll(".row").forEach((r) => r.addEventListener("dblclick", () => { loadTrack(+r.dataset.i); state.playing = true; render(); }));
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.remove("on"));
+  b.classList.add("on");
+}));
+$("knob").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  state.vol = Math.min(99, Math.max(0, state.vol + (e.deltaY < 0 ? 3 : -3)));
+  render();
+}, { passive: false });
+
+loadTrack(0);
+state.pos = 37;
+render();
+</script>
+</body>
+</html>

@@ -416,6 +416,31 @@ QSlider::handle:horizontal:hover {
     background: #3DDC63;
 }
 
+QSlider::groove:vertical {
+    border: none;
+    width: 6px;
+    background: #262B34;
+    border-radius: 3px;
+}
+
+QSlider::add-page:vertical {
+    background: #3DDC63;
+    border-radius: 3px;
+}
+
+QSlider::handle:vertical {
+    background: #F4F4F4;
+    border: none;
+    width: 14px;
+    height: 14px;
+    margin: 0 -4px;
+    border-radius: 7px;
+}
+
+QSlider::handle:vertical:hover {
+    background: #3DDC63;
+}
+
 QProgressBar {
     border: none;
     border-radius: 5px;

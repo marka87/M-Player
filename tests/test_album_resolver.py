@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.database.database import MusicDatabase
-from src.services.metadata import TrackMetadata, resolve_album_online
+from src.services.metadata import resolve_album_online
 
 
 def test_resolve_album_mocked():
@@ -35,7 +35,6 @@ def test_sync_library_detects_album():
 
         # Create a minimal valid MP3 file with ID3 tags
         from mutagen.id3 import ID3, TIT2, TPE1
-        from mutagen.mp3 import MP3
 
         # Write valid MPEG-1 Layer 3 frame (128 kbps, 44.1 kHz, stereo)
         frame = b"\xff\xfb\x90\x00" + b"\x00" * 413
