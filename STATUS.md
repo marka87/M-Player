@@ -1,4 +1,4 @@
-# STATUS – M-Player (Stand: 2026-12-14)
+# STATUS – M-Player (Stand: 2026-12-29)
 
 Übergabedokument für den nächsten Agenten (z. B. Codex). Kurz, faktisch, ohne Marketing. Nutzer-Doku: `README.md`, Befehle: `CHEATSHEET.md`, Ideen: `TODO.md`, Historie: `CHANGELOG.md`.
 
@@ -29,7 +29,7 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Tests (Stand heute: **25 passed**, ca. 15 s):
+Tests (Windows, inklusive DJ-Integration):
 ```bash
 QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -m pytest -q
 ```
@@ -42,7 +42,7 @@ Build:
 Release:
 - Version: `py scripts/bump_version.py patch|minor|major|X.Y.Z` (schreibt `src/__init__.py` + `CHANGELOG.md`)
 - 1-Klick: `py scripts/release.py patch` (bump, commit, tag, push → CI baut)
-- CI: `.github/workflows/build-release.yml` – Windows-Job führt pytest vor dem Build aus, Linux-Job baut ohne Tests; Release über Tag `v*` oder manuell.
+- CI: `.github/workflows/build-release.yml` – Windows-Job führt pytest vor dem Build aus, Linux-Job prüft die DJ-Integration mit FFmpeg; Release über Tag `v*` oder manuell.
 
 ## 4. Ordnerstruktur
 
@@ -113,8 +113,7 @@ Offener PR: **marka87/M-Player#1** „Audit fixes, retro themes & layout, real s
 
 Sofort:
 1. **PR #1 manuell prüfen**: echter Download, UI-Klicktest mit frischem Build, EQ an/aus während der Wiedergabe, Audiogeräte-Wechsel bei aktivem EQ (`AudioEngine._on_devices_changed`). Erst dann mergen.
-2. **CHANGELOG/Version**: Änderungen aus `fix/audit-fixes` stehen noch nicht im CHANGELOG; Version ist noch `v1.0.3`. Nach Merge `py scripts/release.py minor` (→ v1.1.0).
-3. **Tests in der Linux-CI** ausführen (bisher nur Windows-Job).
+2. v1.1.0 basiert auf dem Audit-Stand und ergänzt die DJ Library. Siehe [Format und Analyse](docs/DJ_LIBRARY_FORMAT.md). Analyse in src/services/dj_audio.py, Queue und Export in dj.py, Dialog in src/ui/dj_library.py. Automatik startet nach dem ersten Öffnen. SQLite-Trigger verwalten IDs und entfernen verwaiste Analysen.
 
 Technische Schulden:
 - `src/ui/ui.py` ist ein Monolith (~4400 Zeilen, Fenster + alle Tasks). Aufteilen nur, wenn man dort ohnehin arbeitet (z. B. Tasks nach `src/ui/tasks.py`).

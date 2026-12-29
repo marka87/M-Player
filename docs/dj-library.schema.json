@@ -1,0 +1,243 @@
+{
+  "type": "object",
+  "required": [
+    "version",
+    "tracks",
+    "playlists"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "path",
+          "artist",
+          "title",
+          "status",
+          "bpm",
+          "key",
+          "camelot",
+          "energy",
+          "lufs",
+          "true_peak",
+          "confidence",
+          "manual_bpm",
+          "manual_key"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "artist": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "ready",
+              "error"
+            ]
+          },
+          "bpm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
+          "key": {
+            "enum": [
+              null,
+              "C",
+              "Db",
+              "D",
+              "Eb",
+              "E",
+              "F",
+              "Gb",
+              "G",
+              "Ab",
+              "A",
+              "Bb",
+              "B",
+              "Cm",
+              "Dbm",
+              "Dm",
+              "Ebm",
+              "Em",
+              "Fm",
+              "Gbm",
+              "Gm",
+              "Abm",
+              "Am",
+              "Bbm",
+              "Bm"
+            ]
+          },
+          "camelot": {
+            "enum": [
+              null,
+              "8B",
+              "3B",
+              "10B",
+              "5B",
+              "12B",
+              "7B",
+              "2B",
+              "9B",
+              "4B",
+              "11B",
+              "6B",
+              "1B",
+              "5A",
+              "12A",
+              "7A",
+              "2A",
+              "9A",
+              "4A",
+              "11A",
+              "6A",
+              "1A",
+              "8A",
+              "3A",
+              "10A"
+            ]
+          },
+          "energy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 10
+          },
+          "lufs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "true_peak": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
+          },
+          "manual_bpm": {
+            "type": "boolean"
+          },
+          "manual_key": {
+            "type": "boolean"
+          },
+          "cache": {
+            "type": "string",
+            "minLength": 1
+          },
+          "key_confidence": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1
+          },
+          "year": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "genre": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "album": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "analyzed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "intro_end": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "outro_start": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "playlists": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "file",
+          "tracks"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          }
+        }
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

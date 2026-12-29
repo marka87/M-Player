@@ -5,6 +5,15 @@ Alle nennenswerten Änderungen an diesem Projekt werden in dieser Datei dokument
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/)
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.1.0] - 2026-12-29
+
+### Added
+- Optionale DJ Library mit Hintergrundanalyse, manuellen Korrekturen, Smart Playlists und DJ-Magnus-Export (JSON, M3U8, Cache).
+- Retro-Themes, Mini-Player, Spektrumanzeige und 10-Band-EQ aus dem bisherigen Audit-Branch.
+
+### Fixed
+- Verbesserungen für Musikordner, Downloads, Synchronisierung und Cover aus dem Audit-Branch.
+
 ## [1.0.3] - 2026-09-17
 
 ### Added

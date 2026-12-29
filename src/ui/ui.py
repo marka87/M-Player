@@ -1222,6 +1222,9 @@ class MusicWindow(QMainWindow):
 
         # Media Player
         self.player = QMediaPlayer()
+        self.dj_jobs = None
+        if self.settings.get("dj_enabled") == "1":
+            self._start_dj()
         self.audio = AudioEngine(self.player, self)
         self.audio.setVolume(saved_vol)
         self.audio.set_gains(parse_gains(self.settings.get("eq_gains", "")))
@@ -1286,7 +1289,33 @@ class MusicWindow(QMainWindow):
         except Exception:
             pass
 
+    def _start_dj(self):
+        from src.services.dj import Analyzer
+        self.dj_jobs = Analyzer(self.db)
+        self.player.playbackStateChanged.connect(
+            lambda state: setattr(self.dj_jobs, "playing", state == QMediaPlayer.PlayingState))
+        self.dj_jobs.playing = self.player.playbackState() == QMediaPlayer.PlayingState
+        if self.dj_jobs.auto:
+            self.dj_jobs.submit([r["file_path"] for r in self.db.tracks()])
+
+    def _open_dj(self):
+        from src.ui.dj_library import Library
+        if not self.dj_jobs:
+            if self.db.get_setting("dj_enabled") == "":
+                self.db.set_setting("dj_enabled", "1")
+            self._start_dj()
+        existing = self.findChild(Library)
+        if existing:
+            existing.showNormal()
+            existing.raise_()
+            return
+        dialog = Library(self)
+        dialog.setAttribute(Qt.WA_DeleteOnClose)
+        dialog.show()
+
     def closeEvent(self, event):
+        if self.dj_jobs:
+            self.dj_jobs.cancel(close=True)
         if hasattr(self, "mini_player"):
             self.mini_player.close()
         super().closeEvent(event)
@@ -2695,6 +2724,7 @@ class MusicWindow(QMainWindow):
             dup_btn = self._button(tr("btn_duplicates"), self.open_duplicate_finder, obj_name="toolbarBtn", icon=get_icon("search"), icon_size=QSize(16, 16))
             dup_btn.setToolTip(tr("find_duplicates"))
             buttons.append(dup_btn)
+            buttons.append(self._button("DJ Library", self._open_dj, obj_name="toolbarBtn"))
         buttons.extend([folder_btn, delete_btn])
 
         for b in buttons:
@@ -3744,6 +3774,8 @@ class MusicWindow(QMainWindow):
         def on_done(res):
             dialog.accept()
             added, removed = res
+            if self.dj_jobs and self.dj_jobs.auto:
+                self.dj_jobs.submit([r['file_path'] for r in self.db.tracks()])
             self.refresh_library()
             self.refresh_dashboard()
             self.start_task(ThumbnailPreloadTask(self.db))
@@ -3914,6 +3946,8 @@ class MusicWindow(QMainWindow):
 
         def on_done(res):
             added, removed = res
+            if self.dj_jobs and self.dj_jobs.auto:
+                self.dj_jobs.submit([r['file_path'] for r in self.db.tracks()])
             self.refresh_library()
             self.refresh_playlists()
             self._open_playlist_detail(name)

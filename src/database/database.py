@@ -20,6 +20,7 @@ class MusicDatabase:
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self._migrate()
+        self.on_import = None
 
     @contextmanager
     def _connection(self):
@@ -59,10 +60,31 @@ class MusicDatabase:
             )""")
             conn.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS dj_analysis (
+                    track_id INTEGER PRIMARY KEY REFERENCES tracks(id),
+                    uid TEXT UNIQUE NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+                    fingerprint TEXT, version INTEGER, analyzed_at TEXT,
+                    status TEXT DEFAULT 'pending', result TEXT DEFAULT '{}',
+                    cache TEXT, manual_bpm REAL, manual_key TEXT
+                );
+                CREATE TRIGGER IF NOT EXISTS dj_insert AFTER INSERT ON tracks BEGIN
+                    INSERT INTO dj_analysis(track_id) VALUES(NEW.id);
+                END;
+                CREATE TRIGGER IF NOT EXISTS dj_delete AFTER DELETE ON tracks BEGIN
+                    DELETE FROM dj_analysis WHERE track_id=OLD.id;
+                END;
+                INSERT INTO dj_analysis(track_id) SELECT id FROM tracks
+                    WHERE id NOT IN (SELECT track_id FROM dj_analysis);
+                CREATE TABLE IF NOT EXISTS dj_rules(name TEXT PRIMARY KEY, rules TEXT NOT NULL);
+            """)
+
     def upsert(self, track: object, file_path: Path, duration: float = 0, bitrate: int = 0) -> None:
         values = (track.title, track.artist, track.album, track.year, track.track_number, track.genre, track.source_url, str(file_path), duration, bitrate, track.collection)
         with self._connection() as conn:
             conn.execute(_UPSERT_SQL, values)
+        if self.on_import:
+            self.on_import(str(file_path))
 
     def increment_play_count(self, track_id: int) -> None:
         with self._connection() as conn:

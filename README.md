@@ -8,6 +8,15 @@ Ein moderner, lokaler Musik-Manager für **Windows & Linux** mit eleganter PySid
 
 ---
 
+## DJ Library (ab v1.1.0)
+
+In der Bibliothek **DJ Library** öffnen. Beim ersten Öffnen startet die automatische Analyse mit FFmpeg. **Automatik** steuert künftige Importe, Starts und Synchronisierungen. Laufende Aufträge lassen sich pausieren oder abbrechen. Die CPU-Angabe steuert die Drosselung eines einzelnen Workers und ist kein festes Systemlimit.
+
+- **Ansicht**, **Auswahl** oder **Bibliothek** als Umfang für Analyse oder Export wählen. Analyse erzwingt eine Neuberechnung. Doppelklick spielt die sichtbare Liste ab.
+- Titel markieren und **BPM / Tonart** öffnen. Auto setzt die jeweilige Korrektur zurück. Details und alternative Tempi stehen im Tooltip. Originaldateien bleiben unverändert.
+- Filter kombinieren und als dynamische Regel speichern. Gleiche Namen ersetzen bestehende Regeln. Tage zählt ab dem Import. Hungarian Party sucht das Genre-Tag Hungarian. Vorschläge orientieren sich am ersten markierten Titel und berücksichtigen Favoriten.
+- Export legt einen neuen Unterordner an. Für eine Playlist diese als Quelle und Ansicht als Umfang wählen. Bibliothek enthält alle Listen. Audio wird nicht kopiert. Siehe [Format und Grenzen](docs/DJ_LIBRARY_FORMAT.md).
+
 ## ✨ Was M-Player kann (Features)
 
 ### 🎧 1. Lokale Musikverwaltung & Bibliothek
