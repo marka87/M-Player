@@ -5,6 +5,11 @@ Alle nennenswerten Änderungen an diesem Projekt werden in dieser Datei dokument
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/)
 und dieses Projekt hält sich an [Semantic Versioning](https://semver.org/lang/de/).
 
+## [1.1.1] - 2026-12-29
+
+### Fixed
+- Die Logo-Erzeugung im Linux-Release-Job verwendet Qt im Offscreen-Modus. Der Build für v1.1.0 scheiterte vor der Veröffentlichung.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
